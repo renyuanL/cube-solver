@@ -88,6 +88,16 @@ class UiSettings:
         self._qs.sync()
 
     @property
+    def scramble_dir(self) -> str:
+        """上次儲存或載入打亂序列的資料夾；沒有時為空字串。"""
+        return str(self._qs.value("scramble_dir", ""))
+
+    @scramble_dir.setter
+    def scramble_dir(self, value: str) -> None:
+        self._qs.setValue("scramble_dir", value)
+        self._qs.sync()
+
+    @property
     def show_mirrors(self) -> bool:
         """3D 方塊旁是否顯示鏡子（預設顯示）。"""
         return str(self._qs.value("show_mirrors", "true")).lower() == "true"

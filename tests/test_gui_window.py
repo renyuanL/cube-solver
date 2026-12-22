@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
     QComboBox,
+    QFileDialog,
     QFrame,
     QGroupBox,
     QLabel,
@@ -854,7 +855,7 @@ def test_menu_bar(make_window: Callable[..., MainWindow]) -> None:
     assert _menu_titles(window) == ["檔案", "編輯", "方塊", "播放", "檢視", "說明"]
     menus = {a.text(): [x.text() for x in a.menu().actions() if not x.isSeparator()]
              for a in window.menuBar().actions()}  # fmt: skip
-    assert menus["檔案"] == ["偏好設定…", "結束"]
+    assert menus["檔案"] == ["載入打亂序列…", "儲存打亂序列…", "偏好設定…", "結束"]
     assert menus["編輯"] == ["復原", "重做", "複製 facelet", "貼上 facelet"]
     assert menus["方塊"] == ["隨機打亂", "重設為復原", "開始求解"]
     assert menus["播放"] == ["播放／暫停", "上一步", "下一步", "回到開頭", "跳到結尾"]
@@ -1124,6 +1125,111 @@ def test_variable_messages(make_window: Callable[..., MainWindow]) -> None:
     assert "(A)-1" in window.scramble_message.text()
     assert window.scramble_note.isHidden() and window.scramble_expansion.isHidden()
     assert not window.run_button.isEnabled()
+
+
+SCRAMBLE_FILE_TEXT = '# 範例\nA = " R U R\' "\n\nB = A U2 (A)-1\nB  # 執行'
+
+
+def _choose(window: MainWindow, monkeypatch: pytest.MonkeyPatch, path: Path | None) -> None:
+    """代替系統的檔案對話框：直接回傳選好的路徑。"""
+    monkeypatch.setattr(window, "_ask_scramble_path", lambda saving: path)
+
+
+def test_scramble_file_roundtrip(
+    make_window: Callable[..., MainWindow], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """scramble-file：變數、註解與空行原樣存檔，重新開程式後載入相同；載入不轉動方塊。"""
+    path = tmp_path / "我的公式.cubeseq"
+    window = make_window()
+    assert not window.save_button.isEnabled() and not window.save_action.isEnabled()
+    window.scramble_edit.setPlainText(SCRAMBLE_FILE_TEXT)
+    _choose(window, monkeypatch, path)
+    window.save_button.click()
+    assert path.read_text(encoding="utf-8") == SCRAMBLE_FILE_TEXT
+    assert window.file_message.text() == "已儲存：我的公式.cubeseq"
+    window.scramble_edit.appendPlainText("R")
+    assert window.file_message.isHidden()
+
+    other = make_window()
+    other.input_tabs.setCurrentIndex(1)
+    other.set_page(1)
+    _choose(other, monkeypatch, path)
+    other.load_action.trigger()
+    assert other.current_page() == 0 and other.input_mode() == "scramble"
+    assert other.scramble_edit.toPlainText() == SCRAMBLE_FILE_TEXT
+    assert other.file_message.text() == "已載入：我的公式.cubeseq"
+    assert other.view.model.is_solved() and other.view.animated == []
+    assert other.run_button.isEnabled()
+
+
+def test_load_scramble_can_be_undone(
+    make_window: Callable[..., MainWindow], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """載入會取代原本的文字，但可以復原；取消對話框時什麼都不變。"""
+    path = tmp_path / "a.cubeseq"
+    path.write_bytes(b"\xef\xbb\xbfR U\r\nF")  # 記事本常見的 BOM 與 CRLF
+    window = make_window()
+    window.scramble_edit.setPlainText("L2")
+    _choose(window, monkeypatch, None)
+    window.load_button.click()
+    window.save_button.click()
+    assert window.scramble_edit.toPlainText() == "L2" and window.file_message.isHidden()
+    _choose(window, monkeypatch, path)
+    window.load_button.click()
+    assert window.scramble_edit.toPlainText() == "R U\nF"
+    window.scramble_edit.undo()
+    assert window.scramble_edit.toPlainText() == "L2"
+
+
+def test_load_scramble_errors(
+    make_window: Callable[..., MainWindow], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """不是文字檔、太大、不存在：說明原因，原本的文字保留。寫法有誤的檔案照樣載入並標出錯誤。"""
+    window = make_window()
+    window.scramble_edit.setPlainText("L2")
+    (tmp_path / "big5.txt").write_bytes("註解".encode("big5"))
+    (tmp_path / "big.cubeseq").write_bytes(b"R " * 600_000)
+    for name, reason in (
+        ("big5.txt", "UTF-8"),
+        ("big.cubeseq", "太大"),
+        ("no.cubeseq", "無法讀取"),
+    ):
+        _choose(window, monkeypatch, tmp_path / name)
+        window.load_button.click()
+        assert reason in window.file_message.text() and name in window.file_message.text()
+        assert window.scramble_edit.toPlainText() == "L2"
+    _choose(window, monkeypatch, tmp_path / "missing" / "a.cubeseq")
+    window.save_button.click()
+    assert "無法儲存" in window.file_message.text()
+    (tmp_path / "bad.cubeseq").write_text("R Q", encoding="utf-8")
+    _choose(window, monkeypatch, tmp_path / "bad.cubeseq")
+    window.load_button.click()
+    assert window.scramble_edit.toPlainText() == "R Q"
+    assert "Q" in window.scramble_message.text() and not window.scramble_message.isHidden()
+
+
+def test_scramble_dialog(
+    make_window: Callable[..., MainWindow],
+    monkeypatch: pytest.MonkeyPatch,
+    settings: UiSettings,
+    tmp_path: Path,
+) -> None:
+    """檔案對話框：從上次的資料夾開始，沒打副檔名時補上 .cubeseq。"""
+    settings.scramble_dir = str(tmp_path)
+    window = make_window()
+    seen: list[QFileDialog] = []
+
+    def accept(dialog: QFileDialog) -> int:
+        seen.append(dialog)
+        dialog.selectFile("formula")
+        return 1
+
+    monkeypatch.setattr(QFileDialog, "exec", accept)
+    path = window._ask_scramble_path(saving=True)
+    assert path == tmp_path / "formula.cubeseq"
+    assert "*.cubeseq" in seen[0].nameFilters()[0]
+    monkeypatch.setattr(QFileDialog, "exec", lambda dialog: 0)
+    assert window._ask_scramble_path(saving=False) is None
 
 
 def test_restore_button(make_window: Callable[..., MainWindow]) -> None:

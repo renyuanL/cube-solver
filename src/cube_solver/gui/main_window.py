@@ -16,9 +16,18 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
-from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QRect, Qt, QTimer
+from PySide6.QtCore import (
+    QElapsedTimer,
+    QEvent,
+    QObject,
+    QRect,
+    QStandardPaths,
+    Qt,
+    QTimer,
+)
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -26,8 +35,10 @@ from PySide6.QtGui import (
     QGuiApplication,
     QKeySequence,
     QShowEvent,
+    QTextCursor,
 )
 from PySide6.QtWidgets import (
+    QFileDialog,
     QHBoxLayout,
     QMainWindow,
     QMenu,
@@ -43,7 +54,7 @@ from cube_solver import api
 from cube_solver.colors import scheme
 from cube_solver.core.facelet import from_cubie
 from cube_solver.errors import CubeSolverError
-from cube_solver.gui import icons, stage_text, theme
+from cube_solver.gui import icons, scramble_file, stage_text, theme
 from cube_solver.gui.cube_model import CubeModel
 from cube_solver.gui.playback_bar import SPEED_STEP, PlaybackBar, icon_button
 from cube_solver.gui.player import Player
@@ -152,6 +163,8 @@ class MainWindow(QMainWindow):
         self.message_is_error = False
         self._executed: list[str] = []
         """「恢復原狀」之後執行過的所有轉動（標準記號，含 x/y/z）；求解時就是打亂。"""
+        self._scramble_name = ""
+        """上次儲存或載入的檔名，儲存時當作預設名稱。"""
         self._cube = CubeModel()
         """依序做完 `_executed` 的狀態。"""
         self._run_queue: list[str] = []
@@ -269,6 +282,9 @@ class MainWindow(QMainWindow):
         self.notation_message = prefs.notation_message
         self.display_buttons = prefs.display_buttons
         self.scramble_edit = prep.scramble_edit
+        self.load_button = prep.load_button
+        self.save_button = prep.save_button
+        self.file_message = prep.file_message
         self.scramble_message = prep.scramble_message
         self.scramble_note = prep.scramble_note
         self.scramble_expansion = prep.scramble_expansion
@@ -360,6 +376,15 @@ class MainWindow(QMainWindow):
         self.quit_action = self._action(
             "結束", self.close, QKeySequence.StandardKey.Quit, role.QuitRole
         )
+        self.load_action = self._action(
+            "載入打亂序列…", self.load_scramble, QKeySequence.StandardKey.Open
+        )
+        self.save_action = self._action(
+            "儲存打亂序列…", self.save_scramble, QKeySequence.StandardKey.Save
+        )
+        file_menu.addAction(self.load_action)
+        file_menu.addAction(self.save_action)
+        file_menu.addSeparator()
         file_menu.addAction(self.preferences_action)
         file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
@@ -508,6 +533,8 @@ class MainWindow(QMainWindow):
         self._update_strategy_choices()
         self.notation_combo.currentIndexChanged.connect(self._on_notation_changed)
         self.display_buttons.buttonClicked.connect(self._on_display_changed)
+        self.load_button.clicked.connect(self.load_scramble)
+        self.save_button.clicked.connect(self.save_scramble)
         self.random_button.clicked.connect(self.random_scramble)
         self.run_button.clicked.connect(self.run_scramble)
         self.restore_button.clicked.connect(self.restore_cube)
@@ -531,6 +558,8 @@ class MainWindow(QMainWindow):
         self.panel.stepClicked.connect(self.jump_to_step)
         # 打字只檢查寫法、更新展開預覽；按「執行打亂序列」方塊才會轉
         self.scramble_edit.textChanged.connect(self._parse_scramble)
+        self.scramble_edit.textChanged.connect(self._on_scramble_edited)
+        self._on_scramble_edited()
         self.facelet_editor.changed.connect(self._refresh_preview)
         self.facelet_editor.changed.connect(self._update_edit_actions)
         self.input_tabs.currentChanged.connect(self._update_edit_actions)
@@ -1032,6 +1061,81 @@ class MainWindow(QMainWindow):
         self.input_tabs.setCurrentIndex(0)
         self.scramble_edit.setPlainText(text)
         self.notation_message.hide()
+
+    # ── 打亂序列檔 ────────────────────────────────────────────────
+
+    def _on_scramble_edited(self) -> None:
+        """文字改了：上一次儲存或載入的訊息不再成立；沒有文字時不能儲存。"""
+        self.file_message.hide()
+        has_text = bool(self.scramble_edit.toPlainText().strip())
+        self.save_button.setEnabled(has_text)
+        self.save_action.setEnabled(has_text)
+
+    def _show_file_message(self, text: str, error: bool = False) -> None:
+        self.set_page(PAGE_PREPARE)
+        self.input_tabs.setCurrentIndex(0)
+        self.file_message.setText(text)
+        theme.set_role(self.file_message, "error" if error else "caption")
+        self.file_message.show()
+
+    def _ask_scramble_path(self, saving: bool) -> Path | None:
+        """開啟系統的檔案對話框；取消時為 None。要取代已存在的檔案時，對話框會先詢問。"""
+        documents = QStandardPaths.StandardLocation.DocumentsLocation
+        folder = self._settings.scramble_dir
+        if not folder or not Path(folder).is_dir():
+            folder = QStandardPaths.writableLocation(documents)
+        dialog = QFileDialog(self, "儲存打亂序列" if saving else "載入打亂序列", folder)
+        if saving:
+            dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+            dialog.setNameFilter(scramble_file.SAVE_FILTER)
+            # 由對話框補上副檔名，才會用完整的檔名檢查是否已存在
+            suffix = scramble_file.SUFFIX.removeprefix(".")
+            dialog.setDefaultSuffix(suffix)
+            dialog.filterSelected.connect(
+                lambda name: dialog.setDefaultSuffix("txt" if "*.txt" in name else suffix)
+            )
+            dialog.selectFile(self._scramble_name)
+        else:
+            dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
+            dialog.setNameFilter(scramble_file.OPEN_FILTER)
+        if not dialog.exec():
+            return None
+        return Path(dialog.selectedFiles()[0])
+
+    def _remember_scramble_file(self, path: Path) -> None:
+        self._scramble_name = path.name
+        self._settings.scramble_dir = str(path.parent)
+
+    def save_scramble(self) -> None:
+        """把打亂欄位的文字原樣存成檔案；寫法有誤也可以存，之後再改。"""
+        path = self._ask_scramble_path(saving=True)
+        if path is None:
+            return
+        try:
+            scramble_file.save(path, self.scramble_edit.toPlainText())
+        except CubeSolverError as e:
+            self._show_file_message(self._format_error(e), error=True)
+            return
+        self._remember_scramble_file(path)
+        self._show_file_message(f"已儲存：{path.name}")
+
+    def load_scramble(self) -> None:
+        """從檔案載入打亂欄位；和打字一樣，要按「執行打亂序列」方塊才會轉。"""
+        path = self._ask_scramble_path(saving=False)
+        if path is None:
+            return
+        try:
+            text = scramble_file.load(path)
+        except CubeSolverError as e:
+            self._show_file_message(self._format_error(e), error=True)
+            return
+        # 用游標取代全文而不是 setPlainText：這樣才能用 ⌘Z／Ctrl+Z 找回原本的文字
+        cursor = self.scramble_edit.textCursor()
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText(text)
+        self._remember_scramble_file(path)
+        self._show_file_message(f"已載入：{path.name}")
+        self.scramble_edit.setFocus()
 
     # ── 求解 ──────────────────────────────────────────────────────
 

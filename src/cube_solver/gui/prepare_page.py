@@ -73,6 +73,16 @@ class PreparePage(QWidget):
         self.scramble_edit = QPlainTextEdit()
         self.scramble_edit.setPlaceholderText("R U R' F2 D")
         self.scramble_edit.setFixedHeight(96)
+        # 作用在整段文字上，所以放在欄位標題的右邊，和下面操作方塊的按鈕分開
+        self.load_button = QPushButton("載入…")
+        self.load_button.setToolTip("從檔案載入打亂序列，取代目前的文字（可以用 Ctrl+Z 復原）")
+        self.save_button = QPushButton("儲存…")
+        self.save_button.setToolTip("把目前的文字存成檔案，包含變數定義與註解")
+        for button in (self.load_button, self.save_button):
+            button.setProperty("role", "ghost")
+        # 儲存、載入的結果；修改文字後消失
+        self.file_message = _message_label("caption")
+        self.file_message.hide()
         self.scramble_message = _message_label("error")
         self.scramble_message.hide()
         # 變數的提醒：名稱和轉法相同，或只有定義、還沒有要執行的序列
@@ -99,6 +109,7 @@ class PreparePage(QWidget):
         # 這些訊息會依輸入出現／消失、高度跟著變：要讓堆疊重新取高度，
         # 否則多出的空間會被攤進元件之間。轉法換行時是轉法標籤在變大小，所以也要監看
         for watched in (
+            self.file_message,
             self.scramble_message,
             self.scramble_note,
             self.scramble_expansion,
@@ -112,8 +123,15 @@ class PreparePage(QWidget):
         self.restore_button = QPushButton("恢復原狀")
         self.restore_button.setToolTip("方塊回到六面完成的狀態；打亂序列的文字會保留")
         scramble_page, col = _column()
-        col.addWidget(section_label("打亂序列"))
+        title_row = QHBoxLayout()
+        title_row.setSpacing(theme.SPACE_XS)
+        title_row.addWidget(section_label("打亂序列"))
+        title_row.addStretch(1)
+        title_row.addWidget(self.load_button)
+        title_row.addWidget(self.save_button)
+        col.addLayout(title_row)
         col.addWidget(self.scramble_edit)
+        col.addWidget(self.file_message)
         col.addWidget(self.scramble_message)
         col.addWidget(self.scramble_note)
         col.addWidget(self.scramble_expansion)
