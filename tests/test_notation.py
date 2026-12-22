@@ -269,11 +269,11 @@ def test_group_with_custom_aliases() -> None:
         ("()2", "()"),
         ("(R U)-1'", "-1'"),
         ("(R U)0'", "0'"),
-        ("(R U)100'", "100'"),
+        ("(R U)1000'", "1000'"),
         ("((R U)99)99'", "99'"),
         ("(R U)0", "0"),
-        ("(R U)100", "100"),
-        ("(R U)-100", "-100"),
+        ("(R U)1000", "1000"),
+        ("(R U)-1000", "-1000"),
         ("(R U)2F", "2F"),
         ("(R U)''", "''"),
     ],
@@ -282,6 +282,13 @@ def test_group_syntax_errors(text: str, token: str) -> None:
     with pytest.raises(GroupSyntaxError) as e:
         mapping.expand_text(text, None)
     assert e.value.token == token
+
+
+def test_max_power_is_999() -> None:
+    """次方絕對值可以到 999：重複、逐步反向與取逆都適用。"""
+    assert mapping.expand_text("(R U)999", None) == ["R", "U"] * 999
+    assert mapping.expand_text("(R U)999'", None) == ["R'", "U'"] * 999
+    assert mapping.expand_text("(R U)-999", None) == ["U'", "R'"] * 999
 
 
 def test_group_too_long_fails_fast() -> None:

@@ -3,7 +3,7 @@
 語法（規則全文見 docs/move-grouping.md）：
 
 - `( … )` 圈出一段序列，可以巢狀；括號本身也是 token 的分界（`R(U)` 與 `R (U)` 相同）
-- 後綴緊接在 `)` 之後，省略時做一次。n 的範圍是 1..99。
+- 後綴緊接在 `)` 之後，省略時做一次。n 的範圍是 1..999。
 - `n` 重複 n 次，`-n` 倒序取逆後重複 n 次。
 - `'` 保持順序並逐步反向，`n'` 將逐步反向的結果重複 n 次。
 
@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from cube_solver.errors import GroupSyntaxError
 from cube_solver.notation import standard
 
-MAX_POWER = 99
+MAX_POWER = 999
 """次方絕對值的上限；實際公式很少超過個位數。"""
 
 MAX_LENGTH = 10_000
