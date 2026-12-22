@@ -11,6 +11,8 @@ import pytest
 
 from cube_solver import api
 from cube_solver.core.cubie import CubieCube
+from cube_solver.errors import InvalidInputError
+from cube_solver.gui.cube_model import SOLVED, TOKENS, CubeModel
 from cube_solver.notation import standard
 
 # ── 隨機狀態打亂 ────────────────────────────────────────────────
@@ -148,3 +150,45 @@ def test_use_hold_no_effect_without_hold() -> None:
 def test_method_has_hold() -> None:
     assert api.method_has_hold("cfop") is True
     assert api.method_has_hold("optimal") is False
+
+
+# ── 序列的階（sequence-order） ────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("text", "order"),
+    [
+        ("", 1),
+        ("R R'", 1),
+        ("R", 4),
+        ("R2", 2),
+        ("R U R' U'", 6),
+        ("R U", 105),
+        ("(R U)105", 1),
+        ("R U2 D' B D'", 1260),
+        ("x", 4),
+        ("x2", 2),
+        ("x y", 3),
+    ],
+)
+def test_sequence_order_known(text: str, order: int) -> None:
+    assert api.sequence_order(text) == order
+
+
+def test_sequence_order_matches_repeating_with_rotations() -> None:
+    """含 x/y/z 時，和在顯示模型上真的重複執行、第一次回到原樣的次數相同。"""
+    rng = random.Random("order")
+    for _ in range(60):
+        tokens = [rng.choice(TOKENS) for _ in range(rng.randrange(1, 8))]
+        model, count = CubeModel(), 0
+        while count == 0 or model.facelets() != SOLVED:
+            model.apply_all(tokens)
+            count += 1
+        assert api.sequence_order(" ".join(tokens)) == count, tokens
+
+
+def test_sequence_order_custom_notation() -> None:
+    """自訂代號先展開再算：Sx = R U R' U'。"""
+    assert api.sequence_order("Sx", notation="mine") == 6
+    with pytest.raises(InvalidInputError):
+        api.sequence_order("Sx")

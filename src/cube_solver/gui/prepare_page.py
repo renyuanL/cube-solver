@@ -88,12 +88,16 @@ class PreparePage(QWidget):
         expansion_col.addWidget(self.scramble_expansion_title)
         expansion_col.addWidget(self.scramble_expansion_moves)
         self.scramble_expansion.hide()
+        # 打亂合法時說明重複執行幾次會回到開始前的狀態；空白或有錯誤時隱藏
+        self.scramble_order = _message_label("caption")
+        self.scramble_order.hide()
         # 這些訊息會依輸入出現／消失、高度跟著變：要讓堆疊重新取高度，
         # 否則多出的空間會被攤進元件之間。轉法換行時是轉法標籤在變大小，所以也要監看
         for watched in (
             self.scramble_message,
             self.scramble_expansion,
             self.scramble_expansion_moves,
+            self.scramble_order,
         ):
             watched.installEventFilter(self)
         self.random_button = QPushButton("隨機打亂")
@@ -106,6 +110,7 @@ class PreparePage(QWidget):
         col.addWidget(self.scramble_edit)
         col.addWidget(self.scramble_message)
         col.addWidget(self.scramble_expansion)
+        col.addWidget(self.scramble_order)
         col.addSpacing(theme.SPACE_SM)
         # 左欄調窄時一行放不下三個按鈕，用流式排版自動換行，文字才不會被截斷
         row = FlowLayout(spacing=theme.SPACE_SM)

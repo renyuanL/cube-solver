@@ -269,6 +269,7 @@ class MainWindow(QMainWindow):
         self.scramble_edit = prep.scramble_edit
         self.scramble_message = prep.scramble_message
         self.scramble_expansion = prep.scramble_expansion
+        self.scramble_order = prep.scramble_order
         self.scramble_expansion_title = prep.scramble_expansion_title
         self.scramble_expansion_moves = prep.scramble_expansion_moves
         self.facelet_editor = prep.facelet_editor
@@ -749,10 +750,12 @@ class MainWindow(QMainWindow):
             message.setText(self._format_error(e))
             message.show()
             self.scramble_expansion.hide()
+            self.scramble_order.hide()
             self._update_run_enabled(False)
             return None
         message.hide()
         self._show_expansion(tokens if grouping.has_groups(tree) else None)
+        self._show_order(tokens)
         self._update_run_enabled(bool(tokens))
         return tokens
 
@@ -769,6 +772,19 @@ class MainWindow(QMainWindow):
         self.scramble_expansion_title.setText(f"展開（{length} 步）")
         self.scramble_expansion_moves.setText(shown)
         self.scramble_expansion.show()
+
+    def _show_order(self, tokens: list[str]) -> None:
+        """說明這段打亂重複執行幾次會回到開始前的狀態；沒有轉動時不顯示。"""
+        if not tokens:
+            self.scramble_order.hide()
+            return
+        order = api.sequence_order(tokens)
+        if order == 1:
+            text = "此序列執行後，方塊狀態不變"
+        else:
+            text = f"此序列執行 {order} 次會回到初始狀態"
+        self.scramble_order.setText(text)
+        self.scramble_order.show()
 
     # ── 執行打亂 ──────────────────────────────────────────────────
 

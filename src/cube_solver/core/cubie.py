@@ -11,6 +11,7 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from math import lcm
 
 from cube_solver.core.moves import Move
 from cube_solver.errors import FlipError, InvalidPieceError, ParityError, TwistError
@@ -91,6 +92,15 @@ class CubieCube:
             result = result.apply(m)
         return result
 
+    def order(self) -> int:
+        """階：把「從復原狀態變成這個狀態」的變化重複做幾次，會第一次回到復原狀態。
+
+        塊的移動可以拆成幾個循環（A→B→C→A 長度為 3），每個循環各自轉完一圈的次數不同，
+        全部同時回到原位的次數就是各循環長度的最小公倍數。3x3 方塊的階最大是 1260。
+        """
+        lengths = _cycle_lengths(self.cp, self.co, 3) + _cycle_lengths(self.ep, self.eo, 2)
+        return lcm(*lengths)
+
     # ── 合法性 ───────────────────────────────────────────────────
 
     def validate(self) -> None:
@@ -107,6 +117,25 @@ class CubieCube:
             raise TwistError("角塊方向和不對：有角塊被單獨扭轉")
         if sum(self.eo) % 2 != 0:
             raise FlipError("邊塊方向和不對：有邊塊被單獨翻轉")
+
+
+def _cycle_lengths(perm: list[int], ori: list[int], n_ori: int) -> list[int]:
+    """每個循環要重複幾次，裡面的塊才會位置與方向都回到原樣；`n_ori` 為方向的種類數。"""
+    lengths = []
+    seen = [False] * len(perm)
+    for first in range(len(perm)):
+        length = twist = 0
+        i = first
+        while not seen[i]:
+            seen[i] = True
+            length += 1
+            twist += ori[i]
+            i = perm[i]
+        if length:
+            # 走完一圈回到原位時，方向轉了 twist；不是整圈的話，要再走 n_ori 圈才會轉正
+            # （n_ori 是質數 2 或 3，所以只有「不用」和「n_ori 倍」兩種情況）
+            lengths.append(length if twist % n_ori == 0 else length * n_ori)
+    return lengths
 
 
 def permutation_parity(perm: list[int]) -> int:

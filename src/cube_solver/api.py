@@ -12,12 +12,19 @@
 
 import random
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from cube_solver.core.cubie import CORNER_NAMES, EDGE_NAMES, CubieCube, permutation_parity
 from cube_solver.core.facelet import to_cubie
 from cube_solver.core.moves import ALL_MOVES, MOVE_NAMES, Move, invert
 from cube_solver.engine import runner
+from cube_solver.engine.coord_builder import (
+    CORNER_PIECE_MOVE,
+    EDGE_PIECE_MOVE,
+    cube_to_pieces,
+    pieces_to_cube,
+)
 from cube_solver.engine.pdb_builder import get_table, table_name
 from cube_solver.engine.stage import Method, list_method_ids
 from cube_solver.engine.stage import load_method as load_raw_method
@@ -103,6 +110,43 @@ def parse_state(state: str | CubieCube, notation: mapping.Notation | None = None
     tokens = mapping.expand_text(text, notation)
     moves, final_frame = frames.strip_rotations(tokens)
     return ParsedState(CubieCube().apply_moves(moves), final_frame, " ".join(tokens))
+
+
+def sequence_order(sequence: str | Sequence[str], notation: str = mapping.STANDARD) -> int:
+    """一段轉動從頭到尾重複做幾次，方塊會第一次回到開始前的樣子（群論中的「階」）。
+
+    不必真的重複轉：做一次、看每顆塊移到哪裡，就能算出來（見 `CubieCube.order`）。
+    「樣子」包含整顆的拿法，所以 `x` 要 4 次；沒有任何轉動或互相抵銷時為 1。
+
+    Args:
+        sequence: 轉動的文字（可用自訂代號、括號群組與 x/y/z），或已展開的標準記號 token。
+        notation: `sequence` 為文字時使用的記號。
+
+    Raises:
+        InvalidInputError: 文字不合法。
+    """
+    if isinstance(sequence, str):
+        notes = None if notation == mapping.STANDARD else mapping.load(notation)
+        tokens = mapping.expand_text(sequence, notes)
+    else:
+        tokens = list(sequence)
+    moves, end_frame = frames.strip_rotations(tokens)
+    # 含 x/y/z 時，做完一次後拿法可能變了，下一次同樣的記號轉的是別的面。
+    # 先重複到拿法回到原樣（最多 4 次），這樣一輪就只剩面轉，再算這一輪的階；
+    # 拿法沒回來時方塊不可能是原來的樣子，所以答案一定是這個次數的倍數
+    repeats = 1
+    current = end_frame
+    while current != frames.IDENTITY:
+        current = tuple(end_frame[face] for face in current)
+        repeats += 1
+    if repeats > 1:
+        moves, _ = frames.strip_rotations(tokens * repeats)
+    # 展開後最長 10,000 步，而且介面每打一個字就算一次，所以用查表代替逐步相乘
+    corners, edges = cube_to_pieces(CubieCube())
+    for move in moves:
+        corners = CORNER_PIECE_MOVE[corners, move]
+        edges = EDGE_PIECE_MOVE[edges, move]
+    return repeats * pieces_to_cube(corners, edges).order()
 
 
 def _core_allowed(user: MoveSet, frame: frames.Frame, allow_rotations: bool) -> MoveSet:

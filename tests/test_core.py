@@ -136,3 +136,14 @@ def test_coordinates_roundtrip(rng: random.Random) -> None:
     assert coords.slice_sorted(CubieCube()) < 24  # 復原時中層邊塊在中層
     for r in range(coords.N_SLICE):
         assert coords.rank_combination(coords.unrank_combination(r, 4, 12)) == r
+
+
+def test_order_matches_repeating(rng: random.Random) -> None:
+    """order()：和真的一直重複做、直到第一次復原的次數相同。"""
+    assert CubieCube().order() == 1
+    for _ in range(50):
+        step = CubieCube().apply_moves(random_moves(rng, rng.randrange(1, 12)))
+        cube, count = step, 1
+        while not cube.is_solved():
+            cube, count = cube.multiply(step), count + 1
+        assert step.order() == count

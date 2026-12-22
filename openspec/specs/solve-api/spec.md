@@ -67,6 +67,17 @@
 - **WHEN** 產生隨機打亂
 - **THEN** 步數 ≤ 24，且不含同面連續轉動
 
+### Requirement: 序列的階
+`api.py` SHALL 提供 `sequence_order`：計算一段轉動從頭到尾重複執行幾次，方塊會第一次回到開始前的樣子（包含整顆的拿法）。輸入可用自訂代號、括號群組與 x/y/z，或已展開的標準記號 token；沒有轉動或互相抵銷時為 1。結果 MUST 與實際重複執行的次數相同。
+
+#### Scenario: 已知的階
+- **WHEN** 分別計算 `R U R' U'`、`R U`、`R U2 D' B D'`、`R R'`
+- **THEN** 結果為 6、105、1260、1（pytest）
+
+#### Scenario: 含整顆轉動
+- **WHEN** 對含 x/y/z 的隨機序列計算，並在顯示模型上實際重複執行
+- **THEN** 結果等於第一次回到原樣（含拿法）的次數（pytest）
+
 ### Requirement: 不套用 hold 求解
 `use_hold=False` 時，系統 SHALL 忽略解法的 `hold`：不在解法開頭加入整顆轉動，各段目標以使用者目前的拿法解讀（例如 CFOP 的十字做在目前的 D 面）。對沒有 `hold` 的解法，結果與 `use_hold=True` 相同。
 

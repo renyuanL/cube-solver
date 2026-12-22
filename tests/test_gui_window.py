@@ -1012,6 +1012,43 @@ def test_run_button_needs_valid_moves(make_window: Callable[..., MainWindow]) ->
     assert not window.run_button.isEnabled()
 
 
+def test_order_shown_while_typing(make_window: Callable[..., MainWindow]) -> None:
+    """sequence-order：輸入時顯示幾次會回到初始狀態，方塊不動；空白或有錯誤時不顯示。"""
+    window = make_window()
+    label = window.scramble_order
+    assert label.isHidden()
+    window.scramble_edit.setPlainText("R U R' U'")
+    assert not label.isHidden()
+    assert label.text() == "此序列執行 6 次會回到初始狀態"
+    assert window.view.model.is_solved()
+    window.scramble_edit.setPlainText("R R'")
+    assert label.text() == "此序列執行後，方塊狀態不變"
+    window.scramble_edit.setPlainText("R Q")
+    assert label.isHidden()
+    window.scramble_edit.setPlainText("R")
+    assert not label.isHidden()
+    window.scramble_edit.setPlainText("")
+    assert label.isHidden()
+
+
+@pytest.mark.parametrize("text", ["右上 x", "(右 上)-1 y", "右上"])
+def test_order_matches_pressing_run(
+    make_window: Callable[..., MainWindow], chinese_notation: str, text: str
+) -> None:
+    """顯示的次數就是從任何狀態開始、實際按「執行打亂序列」回到開始前狀態的次數。"""
+    window = make_window()
+    _select(window.notation_combo, chinese_notation)
+    _run(window, "右 F2 上")
+    before = window.view.model.facelets()
+    window.scramble_edit.setPlainText(text)
+    assert window.run_button.isEnabled()
+    count = 0
+    while count == 0 or window.view.model.facelets() != before:
+        window.run_button.click()
+        count += 1
+    assert window.scramble_order.text() == f"此序列執行 {count} 次會回到初始狀態"
+
+
 def test_restore_button(make_window: Callable[..., MainWindow]) -> None:
     """恢復原狀：六面完成、文字保留；再執行時從原狀開始。"""
     window = make_window()
