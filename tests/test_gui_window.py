@@ -1332,35 +1332,85 @@ def test_total_label(solved_window: MainWindow) -> None:
     assert window.total_label.font().pixelSize() > window.summary_label.font().pixelSize()
 
 
-def test_click_step_jumps(solved_window: MainWindow) -> None:
-    """點第 5 步：前 4 步已執行、第 5 步被標示、暫停。"""
+def _highlighted(window: MainWindow) -> list[int]:
+    """被標示的步驟（第幾個小方塊，0 起算）。"""
+    return [i for i, b in enumerate(window.step_buttons()) if b.isChecked()]
+
+
+def test_click_step_executes_it(solved_window: MainWindow) -> None:
+    """step-highlight-sync：點第 5 步，執行到第 5 步為止（含），第 5 步被標示、暫停。"""
     window = solved_window
     player = window.player
     assert player is not None
-    buttons = window.step_buttons()
-    buttons[4].click()
-    assert player.index == 4
+    window.step_buttons()[4].click()
+    assert player.index == 5
     assert not player.playing
-    expected = player.model.facelets()
-    assert window.view.model.facelets() == expected
-    assert [b.isChecked() for b in buttons].index(True) == 4
-    assert sum(b.isChecked() for b in buttons) == 1
+    assert window.view.animated == [player.tokens[4]]  # 只有被點的這一步做動畫
+    expected = player.start
+    expected.apply_all(player.tokens[:5])
+    assert window.view.model.facelets() == expected.facelets()
+    assert _highlighted(window) == [4]
+
+
+def test_click_last_step_solves(solved_window: MainWindow) -> None:
+    """最後一步也按得到：點了之後方塊復原。"""
+    window = solved_window
+    window.step_buttons()[-1].click()
+    assert window.player is not None and window.player.at_end
+    assert window.view.model.is_solved()
+    assert _highlighted(window) == [len(window.player.tokens) - 1]
 
 
 def test_highlight_follows_playback(solved_window: MainWindow) -> None:
+    """還沒開始時不標示；之後標示剛執行的那一步，到結尾時是最後一步。"""
     window = solved_window
+    assert _highlighted(window) == []
     window.next_button.click()
+    assert _highlighted(window) == [0]
     window.next_button.click()
-    buttons = window.step_buttons()
-    assert [b.isChecked() for b in buttons].index(True) == 2
+    assert _highlighted(window) == [1]
+    window.prev_button.click()
+    assert _highlighted(window) == [0]
     window.end_button.click()
-    assert not any(b.isChecked() for b in window.step_buttons())
+    assert _highlighted(window) == [len(window.step_buttons()) - 1]
+    window.start_button.click()
+    assert _highlighted(window) == []
+
+
+def test_highlight_matches_moving_step(slow_window: MainWindow) -> None:
+    """動畫進行中，標示的就是正在轉的那一步；「上一步」時是正在退回的那一步。"""
+    window = slow_window
+    view = window.view
+    window.show_solution(
+        api.Solution(
+            method="cfop",
+            stages=[api.StageResult("A", "U' R'", "U' R'", 2), api.StageResult("B", "F", "F", 1)],
+            total_length=3,
+            scramble_standard="R U",
+        )
+    )
+    view.animated.clear()
+    labels = [b.text() for b in window.step_buttons()]
+    window.play_button.click()
+    for i in range(3):
+        assert view.animated[-1] == labels[i]
+        assert _highlighted(window) == [i]
+        assert [b.isChecked() for b in window.timeline_buttons] == [i < 2, i == 2]
+        view.finish()
+    assert not view.is_animating()
+    assert _highlighted(window) == [2]
+    window.prev_button.click()
+    assert view.animated[-1] == "F'"
+    assert _highlighted(window) == [2]
+    view.finish()
+    assert _highlighted(window) == [1]
+    assert not view.is_animating()
 
 
 def test_custom_step_covers_span(
     qtbot: QtBot, make_window: Callable[..., MainWindow], chinese_notation: str
 ) -> None:
-    """自訂代號 `右上`（= R U）：點選跳到它的第一步；播放位置在範圍內時標示它。"""
+    """自訂代號 `右上`（= R U）：執行其中任一個轉動時都標示它；點選時整個代號執行完。"""
     window = make_window()
     _select(window.notation_combo, chinese_notation)
     {b.property("mode"): b for b in window.display_buttons.buttons()}["custom"].click()
@@ -1368,9 +1418,14 @@ def test_custom_step_covers_span(
     buttons = window.step_buttons()
     assert [b.text() for b in buttons] == ["右上"]
     window.next_button.click()
-    assert buttons[0].isChecked()  # index 1 仍在 右上 的範圍內
+    assert _highlighted(window) == [0]
+    window.view.animated.clear()
     buttons[0].click()
-    assert window.player is not None and window.player.index == 0
+    assert window.view.animated == ["R", "U"]
+    assert window.player is not None and window.player.at_end
+    assert _highlighted(window) == [0]
+    window.prev_button.click()
+    assert window.player.index == 1  # 點選後的「上一步」只退一步，不會又自動前進
 
 
 def test_copy_solution(solved_window: MainWindow) -> None:

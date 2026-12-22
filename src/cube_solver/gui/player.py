@@ -87,24 +87,25 @@ class Player:
         """是否已播到最後一步之後。"""
         return self.index >= len(self.tokens)
 
-    def current_stage(self) -> int:
-        """目前所在的段：下一步屬於的那一段；已在結尾時為最後一個有轉動的段。
+    def current_stage(self, index: int | None = None) -> int:
+        """第 `index` 個轉動屬於的那一段；省略時為下一步，已在結尾時為最後一個有轉動的段。
 
         空的段（例如剛好不需要 OLL）沒有任何一步，所以不會是目前段。
         """
+        index = self.index if index is None else index
         current = 0
         for i, ((_, tokens), start) in enumerate(zip(self.stages, self.stage_starts, strict=True)):
             if not tokens:
                 continue
             current = i
-            if self.index < start + len(tokens):
+            if index < start + len(tokens):
                 break
         return current
 
     def seek(self, index: int) -> None:
         """直接跳到第 `index` 步之前的狀態（前 `index` 步已執行）並暫停；超出範圍時夾在兩端。
 
-        從起點重新套用，不做動畫（點選解法面板的某一步時用）。
+        從起點重新套用，不做動畫（點選解法面板的某一步時，先用它跳到那一步之前）。
         """
         self.pause()
         self._seek(index)

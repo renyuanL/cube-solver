@@ -2,7 +2,7 @@
 
 播放器的位置是「標準記號 token 的 index」（含 x/y/z）。自訂代號可能一個涵蓋好幾步
 （例如 `右上 = R U`），所以每個步驟項目記下它從第幾步開始（`start`）、涵蓋幾步（`count`），
-點選時跳到 `start`，播放位置落在範圍內時標示它。
+點選時執行這一項的全部轉動，正在執行（或剛執行完）的轉動落在範圍內時標示它。
 """
 
 from dataclasses import dataclass
@@ -24,7 +24,7 @@ class StepItem:
     """涵蓋幾個標準 token。"""
 
     def covers(self, index: int) -> bool:
-        """播放位置 `index`（下一個要執行的 token）是否落在這一項。"""
+        """第 `index` 個 token（0 起算）是否落在這一項。"""
         return self.start <= index < self.start + self.count
 
 

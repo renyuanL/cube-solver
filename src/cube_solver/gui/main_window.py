@@ -142,6 +142,10 @@ class MainWindow(QMainWindow):
         self._thread: FunctionThread | None = None
         self.solution: api.Solution | None = None
         self.player: Player | None = None
+        self._undoing = False
+        """最近一次的播放動畫是不是「上一步」（把已執行的轉動退回去）。"""
+        self._step_target = 0
+        """點選解法的某一步後，要自動執行到第幾個轉動為止；0 代表沒有。"""
         self._request: SolveRequest | None = None
         self.message_is_error = False
         self._executed: list[str] = []
@@ -1067,6 +1071,7 @@ class MainWindow(QMainWindow):
             self._show_message(f"超時，只完成部分階段：{solution.total_length} 步", error=True)
         self.player = Player.from_solution(solution, facelets=facelets)
         self.player.speed = self.speed_slider.value() * SPEED_STEP
+        self._step_target = 0
         self._render_stages()
         self._show_model(self.player.model)
         self._build_timeline()
@@ -1118,8 +1123,20 @@ class MainWindow(QMainWindow):
         if views:
             QGuiApplication.clipboard().setText(stage_text.copy_text(views))
 
+    def _current_step(self) -> int | None:
+        """畫面上正在轉（停下時為剛轉完）的是第幾個轉動；還沒開始時為 None。
+
+        播放器在動畫開始時就先更新位置，所以往前播時是 `index - 1`；
+        「上一步」的動畫轉的是正要退掉的那一步，也就是 `index`。
+        """
+        if self.player is None:
+            return None
+        if self._undoing and self._view.is_animating():
+            return self.player.index
+        return self.player.index - 1 if self.player.index > 0 else None
+
     def _update_step_highlight(self) -> None:
-        self.panel.set_current(self.player.index if self.player is not None else None)
+        self.panel.set_current(self._current_step())
 
     # ── 播放 ──────────────────────────────────────────────────────
 
@@ -1146,19 +1163,24 @@ class MainWindow(QMainWindow):
             self.step_label.clear()
             return
         self.step_label.setText(f"{self.player.index} / {len(self.player.tokens)}")
-        current = self.player.current_stage()
+        # 轉動中標示正在轉的那一段；停下時標示下一步所在的段（點某段跳到它的開頭時就是那一段）
+        moving = self._current_step() if self._view.is_animating() else None
+        current = self.player.current_stage(moving)
         for i, button in enumerate(self.timeline_buttons):
             button.setChecked(i == current)
 
-    def _animate(self, token: str) -> None:
+    def _animate(self, token: str, undoing: bool = False) -> None:
         assert self.player is not None
+        self._undoing = undoing
         self._view.animate(
             token, self.player.move_duration(), self.player.model.copy(), self._on_animation_done
         )
         self._update_playback_enabled()
 
     def _on_animation_done(self) -> None:
-        if self.player is not None and self.player.playing:
+        if self.player is not None and (
+            self.player.playing or self.player.index < self._step_target
+        ):
             token = self.player.step_forward()
             if token is not None:
                 self._animate(token)
@@ -1170,6 +1192,7 @@ class MainWindow(QMainWindow):
         if self.player is None or self._view.is_animating():
             return
         self.player.pause()
+        self._step_target = 0
         token = self.player.step_forward()
         if token is not None:
             self._animate(token)
@@ -1180,9 +1203,10 @@ class MainWindow(QMainWindow):
         if self.player is None or self._view.is_animating():
             return
         self.player.pause()
+        self._step_target = 0
         token = self.player.step_back()
         if token is not None:
-            self._animate(token)
+            self._animate(token, undoing=True)
         self._update_playback_enabled()
 
     def toggle_play(self) -> None:
@@ -1203,6 +1227,7 @@ class MainWindow(QMainWindow):
     def _seek(self, action: Callable[[Player], None]) -> None:
         if self.player is None:
             return
+        self._step_target = 0
         action(self.player)
         self._show_model(self.player.model)
         self._update_playback_enabled()
@@ -1219,9 +1244,16 @@ class MainWindow(QMainWindow):
         """跳到某段的開頭並暫停。"""
         self._seek(lambda p: p.jump_to_stage(stage))
 
-    def jump_to_step(self, index: int) -> None:
-        """跳到第 `index` 步之前（前 `index` 步已執行）並暫停：點選解法面板的步驟時用。"""
-        self._seek(lambda p: p.seek(index))
+    def jump_to_step(self, start: int, count: int = 1) -> None:
+        """點選解法面板的步驟：直接跳到它之前的狀態，再用動畫執行這一步，做完後停下。
+
+        `start` 是這一步的第一個轉動（0 起算）；自訂代號可能一次涵蓋 `count` 個轉動。
+        """
+        if self.player is None:
+            return
+        self._seek(lambda p: p.seek(start))
+        self._step_target = start + count
+        self._on_animation_done()
 
     def _on_speed_changed(self, value: int) -> None:
         speed = value * SPEED_STEP

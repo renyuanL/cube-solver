@@ -22,9 +22,9 @@ EMPTY_HINT = "選好解法後按「開始求解」，結果會顯示在這裡。
 
 
 class SolutionPanel(QWidget):
-    """解法面板；`stepClicked(start)` 在點選某一步時發出（`start` 為播放位置）。"""
+    """解法面板；`stepClicked(start, count)` 在點選某一步時發出（從第幾個轉動開始、涵蓋幾個）。"""
 
-    stepClicked = Signal(int)
+    stepClicked = Signal(int, int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -129,13 +129,15 @@ class SolutionPanel(QWidget):
                 button.setProperty("secondary", row.secondary)
                 button.setCheckable(True)
                 button.setCursor(Qt.CursorShape.PointingHandCursor)
-                button.clicked.connect(lambda _c=False, s=item.start: self.stepClicked.emit(s))
+                button.clicked.connect(
+                    lambda _c=False, it=item: self.stepClicked.emit(it.start, it.count)
+                )
                 flow.addWidget(button)
                 self._steps.append((item, button))
             col.addWidget(holder)
         return block
 
     def set_current(self, index: int | None) -> None:
-        """標示播放位置 `index`（下一個要執行的轉動）所在的步驟；None 或結尾時都不標示。"""
+        """標示第 `index` 個轉動（0 起算）所在的步驟；None 代表都不標示。"""
         for item, button in self._steps:
             button.setChecked(index is not None and item.covers(index))
