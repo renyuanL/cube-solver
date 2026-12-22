@@ -1,6 +1,6 @@
 """「準備方塊」頁的左欄，由上到下就是操作順序：
 
-選輸入方式 → 輸入（打亂序列或顏色編輯）→ 下一步：求解。
+選輸入方式 → 輸入（打亂序列要按「執行打亂序列」才會轉動，或顏色編輯）→ 下一步：求解。
 
 只放控制項；解析、預覽與記號轉換在 `MainWindow`。
 """
@@ -20,7 +20,13 @@ from PySide6.QtWidgets import (
 
 from cube_solver.gui import theme
 from cube_solver.gui.facelet_editor import FaceletEditor
-from cube_solver.gui.widgets import SegmentedControl, SelectAllLabel, role_label, section_label
+from cube_solver.gui.widgets import (
+    FlowLayout,
+    SegmentedControl,
+    SelectAllLabel,
+    role_label,
+    section_label,
+)
 
 INPUT_LABELS = ["打亂序列", "顏色編輯"]
 
@@ -91,15 +97,20 @@ class PreparePage(QWidget):
         ):
             watched.installEventFilter(self)
         self.random_button = QPushButton("隨機打亂")
+        self.run_button = QPushButton("執行打亂序列")
+        self.run_button.setToolTip("從方塊目前的狀態開始，執行上面的打亂序列；可以重複按")
+        self.restore_button = QPushButton("恢復原狀")
+        self.restore_button.setToolTip("方塊回到六面完成的狀態；打亂序列的文字會保留")
         scramble_page, col = _column()
         col.addWidget(section_label("打亂序列"))
         col.addWidget(self.scramble_edit)
         col.addWidget(self.scramble_message)
         col.addWidget(self.scramble_expansion)
         col.addSpacing(theme.SPACE_SM)
-        row = QHBoxLayout()
-        row.addWidget(self.random_button)
-        row.addStretch(1)
+        # 左欄調窄時一行放不下三個按鈕，用流式排版自動換行，文字才不會被截斷
+        row = FlowLayout(spacing=theme.SPACE_SM)
+        for button in (self.random_button, self.run_button, self.restore_button):
+            row.addWidget(button)
         col.addLayout(row)
         # 頁面比內容高時，多出來的空間放在最下面，元件之間維持固定間距
         col.addStretch(1)

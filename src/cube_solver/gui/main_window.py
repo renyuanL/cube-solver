@@ -71,6 +71,12 @@ DEFAULT_OPTIMAL_STRATEGY = "kociemba"
 """「最佳解」開啟時預設的策略。"""
 EXPANSION_LIMIT = 200
 """展開預覽最多顯示幾個 token；次方上限讓展開最長可達 10,000 步，全部列出會塞滿左欄。"""
+RUN_MOVE_SECONDS = 0.25
+"""執行打亂時每一步動畫最多幾秒。"""
+RUN_TOTAL_SECONDS = 8.0
+"""執行一次打亂的動畫大約最多幾秒：步數多時每一步按比例加快。"""
+RUN_ANIMATION_LIMIT = 100
+"""等待播放的步數超過這個數就不做動畫，直接顯示結果（最長可達 10,000 步，逐步播要好幾分鐘）。"""
 
 
 @dataclass(frozen=True)
@@ -138,8 +144,19 @@ class MainWindow(QMainWindow):
         self.player: Player | None = None
         self._request: SolveRequest | None = None
         self.message_is_error = False
+        self._executed: list[str] = []
+        """「恢復原狀」之後執行過的所有轉動（標準記號，含 x/y/z）；求解時就是打亂。"""
+        self._cube = CubeModel()
+        """依序做完 `_executed` 的狀態。"""
+        self._run_queue: list[str] = []
+        """執行打亂時還沒播放的轉動。"""
+        self._run_model = CubeModel()
+        """執行打亂的動畫目前播到的狀態。"""
+        self._run_seconds = RUN_MOVE_SECONDS
+        self._runnable = False
+        """打亂欄位目前的內容是否可以執行（合法而且不是空的）。"""
         self._preview = CubeModel()
-        """輸入目前代表的狀態（最後一個合法的輸入）；沒有解法時 3D 顯示它。"""
+        """輸入目前代表的狀態（執行過的打亂，或編輯中的顏色）；沒有解法時 3D 顯示它。"""
         self._elapsed = QElapsedTimer()
         self.elapsed_timer = QTimer(self)
         """求解中更新「已經過幾秒」。"""
@@ -254,6 +271,8 @@ class MainWindow(QMainWindow):
         self.input_tabs = prep.input_tabs
         self.input_switch = prep.input_switch
         self.random_button = prep.random_button
+        self.run_button = prep.run_button
+        self.restore_button = prep.restore_button
         self.next_page_button = prep.next_page_button
         self.method_combo = bar.method_combo
         self.strategy_label = bar.strategy_label
@@ -475,6 +494,8 @@ class MainWindow(QMainWindow):
         self.notation_combo.currentIndexChanged.connect(self._on_notation_changed)
         self.display_buttons.buttonClicked.connect(self._on_display_changed)
         self.random_button.clicked.connect(self.random_scramble)
+        self.run_button.clicked.connect(self.run_scramble)
+        self.restore_button.clicked.connect(self.restore_cube)
         self.solve_button.clicked.connect(self.solve)
         self.next_page_button.clicked.connect(lambda: self.set_page(PAGE_SOLVE))
         # 用「點了哪一頁」而不是「頁面改變」：左欄收起時點目前這一頁，也要把左欄打開
@@ -493,7 +514,8 @@ class MainWindow(QMainWindow):
         self.reset_view_button.clicked.connect(self.reset_view)
         self.copy_button.clicked.connect(self.copy_solution)
         self.panel.stepClicked.connect(self.jump_to_step)
-        self.scramble_edit.textChanged.connect(self._refresh_preview)
+        # 打字只檢查寫法、更新展開預覽；按「執行打亂序列」方塊才會轉
+        self.scramble_edit.textChanged.connect(self._parse_scramble)
         self.facelet_editor.changed.connect(self._refresh_preview)
         self.facelet_editor.changed.connect(self._update_edit_actions)
         self.input_tabs.currentChanged.connect(self._update_edit_actions)
@@ -628,6 +650,10 @@ class MainWindow(QMainWindow):
         self.color_combo.setEnabled(not busy)
         self.random_button.setEnabled(self._tables_ready)
         self.random_action.setEnabled(self._tables_ready)
+        # 求解中不能改變方塊狀態：否則算出來的解法會對不上畫面上的方塊
+        self._update_run_enabled()
+        self.restore_button.setEnabled(not busy)
+        self.reset_cube_action.setEnabled(not busy)
         if not self._tables_ready:
             self._show_message("表尚未就緒，完成前無法求解。")
 
@@ -682,41 +708,49 @@ class MainWindow(QMainWindow):
         """限定轉法：文字優先；沒填文字時用勾選的面；全部勾選代表不限定。"""
         return self.solve_bar.allowed_moves()
 
-    # ── 即時預覽 ──────────────────────────────────────────────────
+    # ── 3D 預覽 ───────────────────────────────────────────────────
+
+    def _show_model(self, model: CubeModel) -> None:
+        """立刻顯示某個狀態；還沒播完的打亂動畫一併取消。"""
+        self._run_queue.clear()
+        self._view.set_model(model)
 
     def _refresh_preview(self) -> None:
-        """解析目前的輸入；合法就更新預覽，不合法時在輸入欄位下方說明（保留上一個預覽）。"""
+        """換輸入方式或編輯顏色時，更新 3D 顯示的狀態。"""
         if self.input_mode() == "scramble":
-            model = self._parse_scramble()
+            model = self._cube.copy()
         else:
             # 顏色編輯：編輯中的狀態原樣預覽，沒填的格子在 3D 上是灰色
             model = CubeModel.partial(self.facelet_editor.state.text())
-        if model is None or model.facelets() == self._preview.facelets():
+        if model.facelets() == self._preview.facelets():
             return
         self._preview = model
         # 起始狀態變了：已求出的解法對不上新的起點，清掉
         if self.player is not None and self.player.start.facelets() != model.facelets():
             self._clear_solution("輸入改變了，請重新求解。")
         elif self.player is None:
-            self._view.set_model(model)
+            self._show_model(model)
 
-    def _parse_scramble(self) -> CubeModel | None:
-        """解析打亂；不合法時顯示錯誤，含括號群組時顯示展開預覽（兩者不同時出現）。"""
+    def _parse_scramble(self) -> list[str] | None:
+        """解析打亂欄位，回傳標準記號的轉動；不合法時回傳 None。不會轉動方塊。
+
+        不合法時顯示錯誤，含括號群組時顯示展開預覽（兩者不同時出現）。
+        """
         message = self.scramble_message
         text = self.scramble_edit.toPlainText()
         try:
             tree = grouping.parse(text)
             tokens = mapping.expand_text(text, self._notes())
-            model = CubeModel()
-            model.apply_all(tokens)
         except CubeSolverError as e:
             message.setText(self._format_error(e))
             message.show()
             self.scramble_expansion.hide()
+            self._update_run_enabled(False)
             return None
         message.hide()
         self._show_expansion(tokens if grouping.has_groups(tree) else None)
-        return model
+        self._update_run_enabled(bool(tokens))
+        return tokens
 
     def _show_expansion(self, tokens: list[str] | None) -> None:
         """展開預覽：用目前的記號收回代號，步數只算面轉；太長時截斷。`None` 代表不顯示。"""
@@ -732,17 +766,80 @@ class MainWindow(QMainWindow):
         self.scramble_expansion_moves.setText(shown)
         self.scramble_expansion.show()
 
+    # ── 執行打亂 ──────────────────────────────────────────────────
+
+    def _update_run_enabled(self, runnable: bool | None = None) -> None:
+        """打亂欄位有合法的轉動、而且不在求解中，才能按「執行打亂序列」。
+
+        `runnable` 省略時沿用上一次解析的結果。
+        """
+        if runnable is not None:
+            self._runnable = runnable
+        self.run_button.setEnabled(self._runnable and self._thread is None)
+
+    def run_scramble(self) -> None:
+        """從畫面上目前的狀態開始，執行打亂欄位的轉動；重複按會接著做。"""
+        tokens = self._parse_scramble()
+        if not tokens or self._thread is not None:
+            return
+        if self.player is not None:
+            # 解法播到一半時，畫面上的狀態是「打亂＋已播的步驟」，要從那裡接著做
+            if self.player.start.facelets() == self._cube.facelets():
+                self._executed += self.player.tokens[: self.player.index]
+                self._cube = self.player.model.copy()
+            self._preview = self._cube.copy()
+            self._clear_solution("方塊狀態改變了，請重新求解。")
+        if not self._run_queue:
+            self._run_model = self._cube.copy()
+        self._executed += tokens
+        self._cube.apply_all(tokens)
+        self._preview = self._cube.copy()
+        was_running = self._view.is_animating()
+        self._run_queue += tokens
+        if len(self._run_queue) > RUN_ANIMATION_LIMIT:
+            self._show_model(self._preview)
+            return
+        self._run_seconds = min(RUN_MOVE_SECONDS, RUN_TOTAL_SECONDS / len(self._run_queue))
+        # 前一次還在播就只排進佇列，目前這一步播完會自己接下去
+        if not was_running:
+            self._run_next_move()
+
+    def _run_next_move(self) -> None:
+        """播放佇列中的下一個轉動；播完再呼叫自己，直到佇列清空。"""
+        if not self._run_queue:
+            return
+        token = self._run_queue.pop(0)
+        self._run_model.apply(token)
+        self._view.animate(token, self._run_seconds, self._run_model.copy(), self._run_next_move)
+
+    def restore_cube(self) -> None:
+        """恢復原狀：方塊回到六面完成的狀態，解法清除；打亂欄位的文字保留，可以再執行一次。"""
+        self._executed = []
+        self._cube = CubeModel()
+        self._preview = CubeModel()
+        self._clear_solution("")
+
+    def _not_executed_reason(self) -> str | None:
+        """打亂欄位有文字、但還沒執行過任何打亂時，說明為什麼不能繼續；可以繼續時為 None。
+
+        方塊還是原狀，這時求解只會得到 0 步，容易誤會成打亂沒有作用。
+        """
+        if self._executed or not self.scramble_edit.toPlainText().strip():
+            return None
+        if self._parse_scramble() is None:
+            return self.scramble_message.text()
+        return "打亂序列還沒執行，請先在「準備方塊」按「執行打亂序列」。"
+
     def load_editor_from_scramble(self) -> None:
-        """把目前打亂序列的結果填進顏色編輯；打亂不合法時說明原因、編輯器不變。
+        """把執行打亂後的方塊狀態填進顏色編輯；還沒執行或不合法時說明原因、編輯器不變。
 
         用核心的狀態（不含整顆轉動造成的視角）轉回 facelet，中心格才會是 URFDLB 的順序。
         """
-        try:
-            cube = api.parse_state(self.scramble_edit.toPlainText(), self._notes()).cube
-        except CubeSolverError as e:
-            self.facelet_editor.show_error(self._format_error(e))
+        reason = self._not_executed_reason()
+        if reason is not None:
+            self.facelet_editor.show_error(reason)
             return
-        self.facelet_editor.load(from_cubie(cube))
+        self.facelet_editor.load(from_cubie(api.parse_state(" ".join(self._executed)).cube))
 
     def copy_facelets(self) -> None:
         """顏色編輯填好且合法時，把 54 字元的 URFDLB 字串放到剪貼簿。"""
@@ -786,7 +883,7 @@ class MainWindow(QMainWindow):
             self.notation_combo.blockSignals(False)
             return
         self.notation_message.hide()
-        # 先換記號再換文字：預覽用新記號解析，狀態不變，解法因此保留
+        # 先換記號再換文字：文字要用新記號解析
         self._notation = new
         self._settings.notation = new
         if text:
@@ -837,6 +934,9 @@ class MainWindow(QMainWindow):
         if hold_changed and self.solution is not None and api.method_has_hold(self.solution.method):
             self._clear_solution("顏色配置改變了拿法，請重新求解。")
         self._view.set_colors(new)
+        if self.player is None:
+            # 換配色會中斷進行中的打亂動畫，直接顯示做完的狀態
+            self._show_model(self._preview)
         self.facelet_editor.set_scheme(new)
 
     def _clear_solution(self, message: str) -> None:
@@ -845,7 +945,7 @@ class MainWindow(QMainWindow):
         self.player = None
         self._render_stages()
         self._build_timeline()
-        self._view.set_model(self._preview)
+        self._show_model(self._preview)
         self._update_playback_enabled()
         self._show_message(message)
 
@@ -857,11 +957,10 @@ class MainWindow(QMainWindow):
         """重設為復原：清空輸入與解法，3D 為復原狀態。"""
         self.scramble_edit.clear()
         self.facelet_editor.reset_solved()
-        self._preview = CubeModel()
-        self._clear_solution("")
+        self.restore_cube()
 
     def random_scramble(self) -> None:
-        """產生隨機狀態打亂，以目前的轉動記號顯示，並切到準備頁的打亂序列。"""
+        """產生隨機狀態打亂，以目前的轉動記號填入準備頁的打亂欄位；按執行才會轉動。"""
         try:
             scramble = api.random_scramble()
             text = mapping.translate(scramble, None, self._notes())
@@ -891,8 +990,20 @@ class MainWindow(QMainWindow):
                 self._show_message(check.message, error=True)
                 return
             facelets = self.facelet_editor.state.facelets()
+            state = facelets
+        else:
+            reason = self._not_executed_reason()
+            if reason is not None:
+                self._show_message(reason, error=True)
+                return
+            # 求解的是畫面上的方塊，也就是執行過的所有轉動，不是欄位裡的文字
+            try:
+                state = mapping.translate(" ".join(self._executed), None, self._notes())
+            except CubeSolverError as e:
+                self._show_message(f"錯誤：{self._format_error(e)}", error=True)
+                return
         request = SolveRequest(
-            state=facelets if facelets is not None else self.scramble_edit.toPlainText(),
+            state=state,
             method=str(self.method_combo.currentData()),
             notation=self._notation,
             allowed_moves=self.allowed_moves(),
@@ -957,7 +1068,7 @@ class MainWindow(QMainWindow):
         self.player = Player.from_solution(solution, facelets=facelets)
         self.player.speed = self.speed_slider.value() * SPEED_STEP
         self._render_stages()
-        self._view.set_model(self.player.model)
+        self._show_model(self.player.model)
         self._build_timeline()
         self._update_playback_enabled()
 
@@ -1085,7 +1196,7 @@ class MainWindow(QMainWindow):
         restarting = self.player.at_end
         self.player.play()
         if restarting:
-            self._view.set_model(self.player.model)
+            self._show_model(self.player.model)
         if not self._view.is_animating():
             self._on_animation_done()
 
@@ -1093,7 +1204,7 @@ class MainWindow(QMainWindow):
         if self.player is None:
             return
         action(self.player)
-        self._view.set_model(self.player.model)
+        self._show_model(self.player.model)
         self._update_playback_enabled()
 
     def to_start(self) -> None:

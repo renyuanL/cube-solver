@@ -105,9 +105,17 @@ def _select(combo, value: str) -> None:  # noqa: ANN001
     combo.setCurrentIndex(combo.findData(value))
 
 
+def _run(window: MainWindow, scramble: str) -> None:
+    """從原狀開始，輸入打亂並按「執行打亂序列」；清掉打亂的動畫紀錄，只留之後的。"""
+    window.restore_button.click()
+    window.scramble_edit.setPlainText(scramble)
+    window.run_button.click()
+    window.view.animated.clear()
+
+
 def _solve(qtbot: QtBot, window: MainWindow, scramble: str, method: str, **kw: str) -> None:
     window.input_tabs.setCurrentIndex(0)
-    window.scramble_edit.setPlainText(scramble)
+    _run(window, scramble)
     _select(window.method_combo, method)
     if "strategy" in kw:
         _select(window.strategy_combo, kw["strategy"])
@@ -174,7 +182,7 @@ def test_solve_cross(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> No
     """以 cross 解法求解：顯示 Cross 段且 ≤ 8 步；播放器起點為打亂。"""
     window = make_window()
     window.input_tabs.setCurrentIndex(0)
-    window.scramble_edit.setPlainText("R U F D2 L B2")
+    _run(window, "R U F D2 L B2")
     _select(window.method_combo, "cross")
     qtbot.mouseClick(window.solve_button, Qt.MouseButton.LeftButton)
     assert not window.solve_button.isEnabled()  # 求解中停用
@@ -390,6 +398,9 @@ def test_random_scramble_is_scrambled(make_window: Callable[..., MainWindow]) ->
     model = CubeModel()
     model.apply_all(window.scramble_edit.toPlainText().split())
     assert not model.is_solved()
+    assert window.view.model.is_solved()  # 隨機打亂只填文字，執行後才轉動
+    window.run_button.click()
+    assert window.view.model.facelets() == model.facelets()
 
 
 def qtbot_click(button: QAbstractButton) -> None:
@@ -609,7 +620,7 @@ def test_color_combo_disabled_while_solving(
 ) -> None:
     """求解中不能切換配置（否則結果的拿法會與畫面不一致）。"""
     window = make_window()
-    window.scramble_edit.setPlainText("R U F' D2 L B'")
+    _run(window, "R U F' D2 L B'")
     _select(window.method_combo, "cfop")
     window.solve()
     assert not window.color_combo.isEnabled()
@@ -912,7 +923,7 @@ def test_solve_shortcut_from_prepare_page(
     """在準備頁、焦點在打亂欄位時按 Ctrl+Return：切到求解頁並開始求解。"""
     window = make_window()
     _show(qtbot, window)
-    window.scramble_edit.setPlainText("R U")
+    _run(window, "R U")
     _select(window.method_combo, "optimal")
     window.scramble_edit.setFocus()
     qtbot.keyClick(window.scramble_edit, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
@@ -957,19 +968,214 @@ def test_playback_keys_without_text_focus(
 # ── 即時預覽與清除過期的解法（6.x） ──────────────────────────────
 
 
-def test_scramble_live_preview(make_window: Callable[..., MainWindow]) -> None:
+def _model(moves: str) -> str:
+    """復原狀態依序做完 `moves`（標準記號）後的 facelet。"""
+    model = CubeModel()
+    model.apply_all(moves.split())
+    return model.facelets()
+
+
+def test_typing_does_not_turn_cube(make_window: Callable[..., MainWindow]) -> None:
+    """run-scramble：只輸入文字，方塊不動；按「執行打亂序列」才依序轉動。"""
     window = make_window()
-    window.scramble_edit.setPlainText("R U")
-    expected = CubeModel()
-    expected.apply_all(["R", "U"])
-    assert window.view.model.facelets() == expected.facelets()
+    window.scramble_edit.setPlainText("R U R' U'")
+    assert window.view.model.is_solved()
+    assert window.view.animated == []
+    window.run_button.click()
+    assert window.view.animated == ["R", "U", "R'", "U'"]
+    assert window.view.model.facelets() == _model("R U R' U'")
     assert window.solution is None
 
 
-def test_scramble_preview_error_names_token(make_window: Callable[..., MainWindow]) -> None:
-    """`R Q`：輸入欄位下方指出 `Q`，3D 維持最後一個合法的預覽（`R`）。"""
+def test_run_again_continues(make_window: Callable[..., MainWindow]) -> None:
+    """再按一次：從目前的狀態接著做，不是從頭開始；換了文字也一樣。"""
     window = make_window()
+    window.scramble_edit.setPlainText("R U")
+    window.run_button.click()
+    window.run_button.click()
+    assert window.view.model.facelets() == _model("R U R U")
+    window.scramble_edit.setPlainText("x F2")
+    assert window.view.model.facelets() == _model("R U R U")
+    window.run_button.click()
+    assert window.view.model.facelets() == _model("R U R U x F2")
+
+
+def test_run_button_needs_valid_moves(make_window: Callable[..., MainWindow]) -> None:
+    """沒有文字或寫法不合法時不能按。"""
+    window = make_window()
+    assert not window.run_button.isEnabled()
+    window.scramble_edit.setPlainText("R Q")
+    assert not window.run_button.isEnabled()
     window.scramble_edit.setPlainText("R")
+    assert window.run_button.isEnabled()
+    window.scramble_edit.setPlainText("  ")
+    assert not window.run_button.isEnabled()
+
+
+def test_restore_button(make_window: Callable[..., MainWindow]) -> None:
+    """恢復原狀：六面完成、文字保留；再執行時從原狀開始。"""
+    window = make_window()
+    window.scramble_edit.setPlainText("R U")
+    window.run_button.click()
+    window.run_button.click()
+    window.restore_button.click()
+    assert window.view.model.is_solved()
+    assert window.scramble_edit.toPlainText() == "R U"
+    window.run_button.click()
+    assert window.view.model.facelets() == _model("R U")
+
+
+def test_restore_clears_solution(solved_window: MainWindow) -> None:
+    window = solved_window
+    window.restore_button.click()
+    assert window.solution is None
+    assert window.player is None
+    assert window.view.model.is_solved()
+
+
+def test_long_scramble_skips_animation(make_window: Callable[..., MainWindow]) -> None:
+    """步數太多時不逐步播放，直接顯示結果。"""
+    window = make_window()
+    window.scramble_edit.setPlainText("(R U)999")
+    window.run_button.click()
+    assert window.view.animated == []
+    assert window.view.model.facelets() == _model("R U " * 999)
+
+
+def test_solve_uses_executed_moves(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    """求解的是畫面上的方塊：執行兩次就是兩次的結果，沒執行的文字不算。"""
+    window = make_window()
+    window.scramble_edit.setPlainText("R U F")
+    window.run_button.click()
+    window.run_button.click()
+    window.scramble_edit.setPlainText("L D")
+    window.solve()
+    qtbot.waitUntil(lambda: not window.is_solving(), timeout=SOLVE_TIMEOUT_MS)
+    assert window.player is not None
+    assert window.player.start.facelets() == _model("R U F R U F")
+    window.to_end()
+    assert window.view.model.is_solved()
+
+
+def test_solve_executed_moves_with_custom_notation(
+    qtbot: QtBot, make_window: Callable[..., MainWindow], chinese_notation: str
+) -> None:
+    """用自訂代號執行後求解，起點是同一個狀態。"""
+    window = make_window()
+    _select(window.notation_combo, chinese_notation)
+    _solve(qtbot, window, "右上 F2 y 右", "optimal")
+    assert window.player is not None
+    assert window.player.start.facelets() == _model("R U F2 y R")
+
+
+def test_solve_before_run_explains(make_window: Callable[..., MainWindow]) -> None:
+    """有文字但還沒執行就求解：說明要先執行，不求解。"""
+    window = make_window()
+    window.scramble_edit.setPlainText("R U")
+    window.solve()
+    assert not window.is_solving()
+    assert window.message_is_error
+    assert "執行打亂序列" in window.message_label.text()
+
+
+def test_run_after_playing_solution(solved_window: MainWindow) -> None:
+    """解法播到一半再執行打亂：從畫面上的狀態接著做，再求解也是同一個狀態。"""
+    window = solved_window
+    window.next_button.click()
+    window.next_button.click()
+    assert window.player is not None
+    played = " ".join(window.player.tokens[:2])
+    window.scramble_edit.setPlainText("F")
+    window.run_button.click()
+    expected = _model(f"R U F' D2 L B' {played} F")
+    assert window.view.model.facelets() == expected
+    assert window.solution is None
+    window.input_tabs.setCurrentIndex(1)
+    window.facelet_editor.load_button.click()
+    window.input_tabs.setCurrentIndex(0)
+    assert window.view.model.facelets() == expected
+
+
+def test_cube_locked_while_solving(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    """求解中不能改變方塊狀態，否則解法會對不上畫面。"""
+    window = make_window()
+    _run(window, "R U F")
+    window.solve()
+    assert not window.run_button.isEnabled()
+    assert not window.restore_button.isEnabled()
+    assert not window.reset_cube_action.isEnabled()
+    qtbot.waitUntil(lambda: not window.is_solving(), timeout=SOLVE_TIMEOUT_MS)
+    assert window.run_button.isEnabled()
+    assert window.restore_button.isEnabled()
+    assert window.reset_cube_action.isEnabled()
+
+
+class SlowView(FakeView):
+    """動畫不會自己結束的 view：由測試呼叫 `finish()` 播完目前這一步。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._pending: tuple[CubeModel, Callable[[], None]] | None = None
+
+    def set_model(self, model: CubeModel) -> None:
+        super().set_model(model)
+        self._pending = None
+
+    def animate(
+        self, token: str, duration: float, after: CubeModel, done: Callable[[], None]
+    ) -> None:
+        self.animated.append(token)
+        self._pending = (after, done)
+
+    def is_animating(self) -> bool:
+        return self._pending is not None
+
+    def finish(self) -> None:
+        assert self._pending is not None
+        after, done = self._pending
+        self.set_model(after)
+        done()
+
+
+@pytest.fixture
+def slow_window(qtbot: QtBot, settings: UiSettings) -> MainWindow:
+    window = MainWindow(SlowView(), settings)
+    qtbot.addWidget(window)
+    window.scramble_edit.setPlainText("R U")
+    window.run_button.click()
+    return window
+
+
+def test_run_while_animating_queues(slow_window: MainWindow) -> None:
+    """動畫還沒播完又按一次：排在後面接著播，不會跳步。"""
+    window = slow_window
+    window.run_button.click()
+    assert window.view.animated == ["R"]
+    while window.view.is_animating():
+        window.view.finish()
+    assert window.view.animated == ["R", "U", "R", "U"]
+    assert window.view.model.facelets() == _model("R U R U")
+
+
+def test_restore_while_animating(slow_window: MainWindow) -> None:
+    """動畫播到一半恢復原狀：停止播放，方塊為原狀。"""
+    window = slow_window
+    window.restore_button.click()
+    assert not window.view.is_animating()
+    assert window.view.model.is_solved()
+
+
+def test_recolor_while_animating_shows_result(slow_window: MainWindow) -> None:
+    """動畫播到一半換配色：直接顯示做完的狀態，不會停在中間。"""
+    window = slow_window
+    _select(window.color_combo, "white-bottom")
+    assert window.view.model.facelets() == _model("R U")
+
+
+def test_scramble_preview_error_names_token(make_window: Callable[..., MainWindow]) -> None:
+    """`R Q`：輸入欄位下方指出 `Q`，3D 維持執行過的狀態（`R`）。"""
+    window = make_window()
+    _run(window, "R")
     window.scramble_edit.setPlainText("R Q")
     assert not window.scramble_message.isHidden()
     assert "Q" in window.scramble_message.text()
@@ -979,9 +1185,9 @@ def test_scramble_preview_error_names_token(make_window: Callable[..., MainWindo
 
 
 def test_scramble_group_error_names_token(make_window: Callable[..., MainWindow]) -> None:
-    """`(R U`：括號沒關上，指出 `(`，3D 維持最後一個合法的預覽。"""
+    """`(R U`：括號沒關上，指出 `(`，3D 維持執行過的狀態。"""
     window = make_window()
-    window.scramble_edit.setPlainText("R")
+    _run(window, "R")
     window.scramble_edit.setPlainText("(R U")
     assert not window.scramble_message.isHidden()
     assert "(" in window.scramble_message.text()
@@ -990,9 +1196,9 @@ def test_scramble_group_error_names_token(make_window: Callable[..., MainWindow]
     assert window.view.model.facelets() == expected.facelets()
 
 
-def test_scramble_group_live_preview(make_window: Callable[..., MainWindow]) -> None:
+def test_run_scramble_group(make_window: Callable[..., MainWindow]) -> None:
     window = make_window()
-    window.scramble_edit.setPlainText("(R U)2")
+    _run(window, "(R U)2")
     expected = CubeModel()
     expected.apply_all(["R", "U", "R", "U"])
     assert window.view.model.facelets() == expected.facelets()
@@ -1080,15 +1286,15 @@ def test_facelet_live_preview(make_window: Callable[..., MainWindow]) -> None:
     assert window.facelet_editor.check().kind == "ok"
 
 
-def test_edit_scramble_clears_solution(solved_window: MainWindow) -> None:
-    """求解後打亂再加一步：解法清空，3D 顯示新打亂的狀態。"""
+def test_edit_scramble_keeps_solution_until_run(solved_window: MainWindow) -> None:
+    """求解後改打亂文字：解法保留；執行後解法清空，3D 顯示接著做完的狀態。"""
     window = solved_window
-    window.scramble_edit.setPlainText("R U F' D2 L B' U")
+    window.scramble_edit.setPlainText("U")
+    assert window.solution is not None
+    window.run_button.click()
     assert window.solution is None
     assert window.player is None
-    expected = CubeModel()
-    expected.apply_all(["R", "U", "F'", "D2", "L", "B'", "U"])
-    assert window.view.model.facelets() == expected.facelets()
+    assert window.view.model.facelets() == _model("R U F' D2 L B' U")
 
 
 def test_notation_switch_keeps_solution(solved_window: MainWindow, chinese_notation: str) -> None:
@@ -1198,7 +1404,7 @@ def test_elapsed_seconds_while_solving(
 
     monkeypatch.setattr(main_window.SolveRequest, "run", slow)
     window = make_window()
-    window.scramble_edit.setPlainText("R U")
+    _run(window, "R U")
     _select(window.method_combo, "optimal")
     window.solve()
     # 用 qtbot.wait 輪詢：計時器要靠事件迴圈觸發（waitUntil 在這裡等不到它）
@@ -1530,7 +1736,7 @@ def test_solve_incomplete_editor_shows_reason(make_window: Callable[..., MainWin
 
 def test_load_editor_from_scramble(make_window: Callable[..., MainWindow]) -> None:
     window = make_window()
-    window.scramble_edit.setPlainText("R U")
+    _run(window, "R U")
     window.input_tabs.setCurrentIndex(1)
     window.facelet_editor.load_button.click()
     expected = CubeModel()
@@ -1678,7 +1884,7 @@ def test_optimal_defaults_to_kociemba(
         return original(*args, **kwargs)
 
     monkeypatch.setattr(api, "solve", spy)
-    window.scramble_edit.setPlainText("R U F'")
+    _run(window, "R U F'")
     window.solve()
     qtbot.waitUntil(lambda: not window.is_solving(), timeout=SOLVE_TIMEOUT_MS)
     assert calls and calls[-1]["strategy"] == "kociemba"
