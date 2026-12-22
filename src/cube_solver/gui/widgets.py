@@ -4,7 +4,16 @@
 """
 
 from PySide6.QtCore import QEvent, QMargins, QPoint, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QEnterEvent, QIcon, QMouseEvent, QPainter, QPaintEvent, QPixmap
+from PySide6.QtGui import (
+    QColor,
+    QEnterEvent,
+    QIcon,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QButtonGroup,
     QHBoxLayout,
@@ -210,6 +219,82 @@ class PaneSplitter(QSplitter):
     def drag_handle(self, position: int) -> None:
         """把第一條分隔線移到 `position`（與拖曳相同的規則，含最小寬度與收起）。"""
         self.moveSplitter(position, 1)
+
+
+class ResizeGrip(QWidget):
+    """輸入框下緣的拖曳把手：中間的橫條調高度，右下角的斜線同時調高度與寬度。
+
+    只回報滑鼠移動了多少，實際大小由使用它的頁面決定（寬度牽涉到整個左欄）。
+    """
+
+    started = Signal()
+    """按下滑鼠：使用者要在這時記下原本的大小。"""
+    dragged = Signal(int, int)
+    """從按下處移動的距離（x, y）；不是抓右下角時 x 固定為 0。"""
+    doubleClicked = Signal()
+
+    HEIGHT = 12
+    CORNER = 20
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedHeight(self.HEIGHT)
+        self.setMouseTracking(True)
+        self.setToolTip("拖曳調整輸入框的高度，右下角可同時調整寬度；雙擊恢復預設高度")
+        self._origin: QPoint | None = None
+        self._corner = False
+
+    def in_corner(self, x: int) -> bool:
+        """這個位置是否屬於右下角。"""
+        return x >= self.width() - self.CORNER
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802  # Qt 的命名
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        # 用螢幕座標：拖曳時把手自己也在移動，用元件座標會抖動
+        self._origin = event.globalPosition().toPoint()
+        self._corner = self.in_corner(event.position().toPoint().x())
+        self.started.emit()
+        self.update()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self._origin is None:
+            corner = self.in_corner(event.position().toPoint().x())
+            self.setCursor(
+                Qt.CursorShape.SizeFDiagCursor if corner else Qt.CursorShape.SizeVerCursor
+            )
+            return
+        delta = event.globalPosition().toPoint() - self._origin
+        self.dragged.emit(delta.x() if self._corner else 0, delta.y())
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self._origin = None
+        self.update()
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self.doubleClicked.emit()
+
+    def enterEvent(self, event: QEnterEvent) -> None:  # noqa: N802
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:  # noqa: N802
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        tokens = theme.current()
+        active = self._origin is not None or self.underMouse()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor(tokens.accent if active else tokens.text_muted)
+        painter.setPen(QPen(color, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        middle, y = self.width() // 2, self.HEIGHT // 2
+        painter.drawLine(middle - 14, y, middle + 14, y)
+        painter.setPen(QPen(color, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        right, bottom = self.width() - 2, self.HEIGHT - 2
+        for size in (8, 4):
+            painter.drawLine(right - size, bottom, right, bottom - size)
 
 
 class FlowLayout(QLayout):

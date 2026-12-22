@@ -88,6 +88,20 @@ class UiSettings:
         self._qs.sync()
 
     @property
+    def scramble_height(self) -> int | None:
+        """打亂欄位的高度；沒有或無效時為 None。"""
+        try:
+            value = int(self._qs.value("scramble_height", 0))
+        except (TypeError, ValueError):
+            return None
+        return value if value > 0 else None
+
+    @scramble_height.setter
+    def scramble_height(self, value: int) -> None:
+        self._qs.setValue("scramble_height", int(value))
+        self._qs.sync()
+
+    @property
     def scramble_dir(self) -> str:
         """上次儲存或載入打亂序列的資料夾；沒有時為空字串。"""
         return str(self._qs.value("scramble_dir", ""))

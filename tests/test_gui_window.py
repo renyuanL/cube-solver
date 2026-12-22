@@ -8,8 +8,9 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QKeySequence, QTextCursor
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QKeySequence, QMouseEvent, QTextCursor
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
@@ -1113,7 +1114,7 @@ def test_variables_in_scramble(make_window: Callable[..., MainWindow]) -> None:
 
 
 def test_variable_messages(make_window: Callable[..., MainWindow]) -> None:
-    """名稱不衝突時不提醒；只有定義時說明還缺序列；寫成 A' 時指出要用 (A)-1。"""
+    """名稱不衝突時不提醒；只有定義時說明還缺序列；寫成 A' 時指出要用 (A)-。"""
     window = make_window()
     window.scramble_edit.setPlainText("A = R U")
     assert window.scramble_note.text() == "目前只有變數定義，請再加一行要執行的序列"
@@ -1122,7 +1123,7 @@ def test_variable_messages(make_window: Callable[..., MainWindow]) -> None:
     assert window.scramble_note.isHidden()
     assert window.run_button.isEnabled()
     window.scramble_edit.setPlainText("A = R U\nA'")
-    assert "(A)-1" in window.scramble_message.text()
+    assert "(A)-" in window.scramble_message.text()
     assert window.scramble_note.isHidden() and window.scramble_expansion.isHidden()
     assert not window.run_button.isEnabled()
 
@@ -2415,3 +2416,68 @@ def test_drag_selects_part_of_moves(qtbot: QtBot, make_window: Callable[..., Mai
     assert selected, "拖曳應該選到文字"
     assert selected != "R U R U"
     assert "R U R U".startswith(selected)
+
+
+# ── 打亂欄位的大小（scramble-resize） ───────────────────────────────
+
+
+def _drag_grip(window: MainWindow, x: int, dx: int, dy: int) -> None:
+    """在把手的 x 處按住，拖曳 (dx, dy) 後放開。"""
+    grip = window.scramble_grip
+    start = QPointF(x, 5)
+    origin = QPointF(grip.mapToGlobal(QPoint(x, 5)))
+    left, none = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    for kind, delta in (
+        (QEvent.Type.MouseButtonPress, QPointF(0, 0)),
+        (QEvent.Type.MouseMove, QPointF(dx, dy)),
+        (QEvent.Type.MouseButtonRelease, QPointF(dx, dy)),
+    ):
+        event = QMouseEvent(kind, start + delta, origin + delta, left, left, none)
+        QApplication.sendEvent(grip, event)
+    QTest.qWait(20)  # 訊息行與堆疊的高度要經過幾輪排版才穩定
+
+
+def test_resize_scramble_edit(
+    qtbot: QtBot, make_window: Callable[..., MainWindow], settings: UiSettings
+) -> None:
+    """拖曳下緣只改高度，拖曳右下角同時改寬度；雙擊恢復高度；關閉後記住。"""
+    window = _shown_window(qtbot, make_window, 1200)
+    edit, grip = window.scramble_edit, window.scramble_grip
+    width, height = edit.width(), edit.height()
+    assert height == 96
+    _drag_grip(window, grip.width() // 2, 50, 80)
+    assert (edit.width(), edit.height()) == (width, 176)
+    _drag_grip(window, grip.width() - 4, 60, 20)
+    assert (edit.width(), edit.height()) == (width + 60, 196)
+    # 縮到比最小還小時停在最小，左欄不會收起
+    _drag_grip(window, grip.width() - 4, -900, -900)
+    assert edit.height() == 96
+    assert not window.left_panel_collapsed()
+    _drag_grip(window, grip.width() // 2, 0, 64)
+    window.close()
+    again = _shown_window(qtbot, lambda: make_window(ui_settings=settings), 1200)
+    assert again.scramble_edit.height() == 160
+    again.scramble_grip.doubleClicked.emit()
+    QTest.qWait(20)
+    assert again.scramble_edit.height() == 96
+
+
+def test_tall_scramble_edit_yields_to_messages(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """拉到最高時不會把下面的按鈕推出畫面；訊息變多時欄位讓出空間，視窗不會變大。"""
+    window = _shown_window(qtbot, make_window, 1200)
+    size = window.size()
+    _drag_grip(window, window.scramble_grip.width() // 2, 0, 5000)
+    page = window.prepare
+    tall = window.scramble_edit.height()
+    assert tall > 200
+    assert window.next_page_button.geometry().bottom() < page.height()
+    window.scramble_edit.setPlainText("B = R U\n(B)20")
+    QTest.qWait(20)
+    assert window.size() == size
+    assert 96 <= window.scramble_edit.height() < tall
+    assert window.next_page_button.geometry().bottom() < page.height()
+    window.scramble_edit.setPlainText("")
+    QTest.qWait(20)
+    assert window.scramble_edit.height() == tall

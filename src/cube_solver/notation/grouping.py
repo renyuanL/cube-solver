@@ -4,7 +4,7 @@
 
 - `( … )` 圈出一段序列，可以巢狀；括號本身也是 token 的分界（`R(U)` 與 `R (U)` 相同）
 - 後綴緊接在 `)` 之後，省略時做一次。n 的範圍是 1..999。
-- `n` 重複 n 次，`-n` 倒序取逆後重複 n 次。
+- `n` 重複 n 次，`-n` 倒序取逆後重複 n 次；只寫 `-` 等於 `-1`。
 - `'` 保持順序並逐步反向，`n'` 將逐步反向的結果重複 n 次。
 
 這個模組處理群組語法與展開，不認得自訂代號：葉子怎麼展開由呼叫端傳入 `expand_leaf`
@@ -25,8 +25,8 @@ MAX_POWER = 999
 MAX_LENGTH = 10_000
 """群組展開後的總長上限，避免 `((R U)99)99` 這種寫法吃光記憶體。"""
 
-# `n`、`n'`、`-n`、`'`
-_POWER_RE = re.compile(r"\d+'?|-\d+|'")
+# `n`、`n'`、`-n`、`-`、`'`
+_POWER_RE = re.compile(r"\d+'?|-\d*|'")
 # 一段不含空白的文字裡，把括號切成獨立的片段
 _PIECE_RE = re.compile(r"[()]|[^()]+")
 
@@ -63,12 +63,13 @@ Sequence = tuple[Node, ...]
 
 
 def _parse_power(suffix: str) -> int:
-    """撇號只影響方向，省略數字時做一次。"""
+    """撇號只影響方向，負號代表取逆；省略數字時做一次。"""
     if not suffix:
         return 1
     if not _POWER_RE.fullmatch(suffix):
-        raise GroupSyntaxError(f"次方格式不對：{suffix}（可用 2、-1、' 或 2'）", suffix)
-    power = int(suffix.removesuffix("'") or "1")
+        raise GroupSyntaxError(f"次方格式不對：{suffix}（可用 2、-、-2、' 或 2'）", suffix)
+    digits = suffix.removesuffix("'")
+    power = int(digits + "1" if digits in ("", "-") else digits)
     if power == 0:
         raise GroupSyntaxError("次方不能是 0", suffix)
     if abs(power) > MAX_POWER:

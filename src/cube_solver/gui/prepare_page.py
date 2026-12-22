@@ -5,7 +5,7 @@
 只放控制項；解析、預覽與記號轉換在 `MainWindow`。
 """
 
-from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtCore import QEvent, QObject, QSize, Qt
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -22,6 +22,7 @@ from cube_solver.gui import theme
 from cube_solver.gui.facelet_editor import FaceletEditor
 from cube_solver.gui.widgets import (
     FlowLayout,
+    ResizeGrip,
     SegmentedControl,
     SelectAllLabel,
     role_label,
@@ -30,8 +31,35 @@ from cube_solver.gui.widgets import (
 
 INPUT_LABELS = ["打亂序列", "顏色編輯"]
 
+SCRAMBLE_HEIGHT = 96
+"""打亂欄位的預設高度，也是最小高度（約 4 行）。"""
+
 QWIDGETSIZE_MAX = (1 << 24) - 1
 """Qt 的「沒有上限」高度（C++ 的 QWIDGETSIZE_MAX；PySide6 沒有匯出這個常數）。"""
+
+
+class ScrambleEdit(QPlainTextEdit):
+    """可以調整高度的打亂欄位。
+
+    高度用大小提示而不是固定值：訊息變多或視窗變矮、放不下時，欄位會自動縮小（最少到預設高度），
+    空間夠了再回到使用者調好的高度，視窗不會因此被撐大。
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setMinimumHeight(SCRAMBLE_HEIGHT)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.wanted_height = SCRAMBLE_HEIGHT
+        """使用者想要的高度。"""
+        self.set_wanted_height(SCRAMBLE_HEIGHT)
+
+    def set_wanted_height(self, height: int) -> None:
+        self.wanted_height = max(SCRAMBLE_HEIGHT, height)
+        self.setMaximumHeight(self.wanted_height)
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:  # noqa: N802  # Qt 的命名
+        return QSize(super().sizeHint().width(), self.wanted_height)
 
 
 def _message_label(role: str, label: QLabel | None = None) -> QLabel:
@@ -70,9 +98,11 @@ class PreparePage(QWidget):
         self.input_switch = SegmentedControl(INPUT_LABELS)
 
         # 打亂序列
-        self.scramble_edit = QPlainTextEdit()
+        self.scramble_edit = ScrambleEdit()
         self.scramble_edit.setPlaceholderText("R U R' F2 D")
-        self.scramble_edit.setFixedHeight(96)
+        self.scramble_grip = ResizeGrip()
+        # 接方法而不是 lambda：lambda 抓住 self 會形成循環參照，元件拖到程式結束才釋放而當掉
+        self.scramble_grip.doubleClicked.connect(self.reset_scramble_height)
         # 作用在整段文字上，所以放在欄位標題的右邊，和下面操作方塊的按鈕分開
         self.load_button = QPushButton("載入…")
         self.load_button.setToolTip("從檔案載入打亂序列，取代目前的文字（可以用 Ctrl+Z 復原）")
@@ -130,7 +160,11 @@ class PreparePage(QWidget):
         title_row.addWidget(self.load_button)
         title_row.addWidget(self.save_button)
         col.addLayout(title_row)
-        col.addWidget(self.scramble_edit)
+        self._edit_box = edit_box = QVBoxLayout()
+        edit_box.setSpacing(0)  # 把手緊貼輸入框，看得出是它的一部分
+        edit_box.addWidget(self.scramble_edit)
+        edit_box.addWidget(self.scramble_grip)
+        col.addLayout(edit_box)
         col.addWidget(self.file_message)
         col.addWidget(self.scramble_message)
         col.addWidget(self.scramble_note)
@@ -178,6 +212,17 @@ class PreparePage(QWidget):
         layout.addSpacing(theme.SPACE_XL)
         layout.addWidget(self.next_page_button)
         layout.addStretch(1)
+
+    def set_scramble_height(self, height: int) -> None:
+        """調整打亂欄位的高度；最多到這一頁放得下為止。"""
+        spare = self.height() - (self.next_page_button.geometry().bottom() + 1)
+        limit = self.scramble_edit.height() + max(0, spare)
+        self.scramble_edit.set_wanted_height(min(height, limit))
+        self._fit_current_page(self.input_tabs.currentIndex())
+
+    def reset_scramble_height(self) -> None:
+        """打亂欄位回到預設高度（雙擊把手）。"""
+        self.set_scramble_height(SCRAMBLE_HEIGHT)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
         """訊息行顯示、隱藏或改變大小時，重新讓堆疊貼合目前這一頁的高度。"""
@@ -227,6 +272,8 @@ class PreparePage(QWidget):
         # 訊息行剛顯示或隱藏時，版面還留著舊的快取：先讓它失效再判斷與計算，
         # 否則從展開預覽換成錯誤訊息後，算出的高度會多出一行、把間距撐開。
         # 兩行訊息都隱藏時版面不再依寬度換算高度，這時不設上限。
+        # （invalidate 不會往下傳到巢狀的版面，輸入框那一層要另外呼叫）
+        self._edit_box.invalidate()
         layout.invalidate()
         if not layout.hasHeightForWidth():
             self.input_tabs.setMaximumHeight(QWIDGETSIZE_MAX)

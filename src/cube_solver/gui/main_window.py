@@ -282,6 +282,7 @@ class MainWindow(QMainWindow):
         self.notation_message = prefs.notation_message
         self.display_buttons = prefs.display_buttons
         self.scramble_edit = prep.scramble_edit
+        self.scramble_grip = prep.scramble_grip
         self.load_button = prep.load_button
         self.save_button = prep.save_button
         self.file_message = prep.file_message
@@ -544,6 +545,8 @@ class MainWindow(QMainWindow):
         self.page_switch.group.idClicked.connect(self.set_page)
         self.splitter.splitterMoved.connect(self._on_splitter_moved)
         self.splitter.handleDoubleClicked.connect(self.reset_left_width)
+        self.scramble_grip.started.connect(self._start_scramble_resize)
+        self.scramble_grip.dragged.connect(self._resize_scramble)
         self.solve_bar.set_collapsed(self._settings.solve_settings_collapsed)
         self.solve_bar.collapsedChanged.connect(self._save_settings_collapsed)
         self.start_button.clicked.connect(self.to_start)
@@ -603,6 +606,8 @@ class MainWindow(QMainWindow):
                 self.move(rect.topLeft())
         self._left_width = self._settings.left_width or DEFAULT_LEFT_WIDTH
         self._left_collapsed = self._settings.left_collapsed
+        if self._settings.scramble_height is not None:
+            self.scramble_edit.set_wanted_height(self._settings.scramble_height)
         self._layout_applied = False
 
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802  # Qt 的命名
@@ -644,6 +649,17 @@ class MainWindow(QMainWindow):
         self._left_width = DEFAULT_LEFT_WIDTH
         self._apply_left_width(DEFAULT_LEFT_WIDTH)
 
+    def _start_scramble_resize(self) -> None:
+        self._resize_from = (self.splitter.sizes()[0], self.scramble_edit.height())
+
+    def _resize_scramble(self, dx: int, dy: int) -> None:
+        """拖曳打亂欄位的把手。欄位永遠和左欄一樣寬，所以調寬度就是調左欄（不會收起）。"""
+        width, height = self._resize_from
+        self.prepare.set_scramble_height(height + dy)
+        if dx or self.splitter.sizes()[0] != width:
+            self._apply_left_width(max(LEFT_MIN_WIDTH, width + dx))
+            self._left_width = self.splitter.sizes()[0]
+
     def _on_splitter_moved(self, _pos: int, _index: int) -> None:
         width = self.splitter.sizes()[0]
         if width > 0:
@@ -660,6 +676,7 @@ class MainWindow(QMainWindow):
         self._settings.window_rect = QRect(self.pos(), self.size())
         if self._layout_applied:  # 從沒顯示過的視窗沒有實際的寬度，保留原本的設定
             self._settings.left_width = self._left_width
+            self._settings.scramble_height = self.scramble_edit.wanted_height
             self._settings.left_collapsed = self.left_panel_collapsed()
         self.preferences.close()
         super().closeEvent(event)

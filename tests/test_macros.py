@@ -43,6 +43,8 @@ def test_user_example() -> None:
         ("A = R", ""),  # 只有定義
         ("A = R U\n(A)3", "R U R U R U"),
         ("A = R U\n(A)-1 (A)'", "U' R' R' U'"),
+        ("A = R U\n(A)-", "U' R'"),
+        ("軛= R U\n軛2= R U2\n執行1= (軛2) U (軛)-\n#---\n(執行1)-", "R U U' U2 R'"),
         ("A = R U\n(A F)-2", "F' U' R' F' U' R'"),
         ("B = B U\nB", "B U"),  # 定義自己的右邊仍是面轉
         ("B\nB = R\nB", "B R"),  # 定義之前是面轉
@@ -57,7 +59,7 @@ def test_variables(text: str, expected: str) -> None:
     assert _expand(text) == expected
 
 
-@pytest.mark.parametrize("token", ["A'", "A2", "A2'", "A-1", "(A' U)2"])
+@pytest.mark.parametrize("token", ["A'", "A2", "A2'", "A-1", "A-", "(A' U)2"])
 def test_suffix_on_variable_is_rejected(token: str) -> None:
     """變數不能直接加撇號或數字，錯誤說明正確寫法。"""
     with pytest.raises(MacroError, match=r"A 是變數.*請寫 \(A\)"):
