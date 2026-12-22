@@ -272,6 +272,8 @@ class MainWindow(QMainWindow):
         self.scramble_message = prep.scramble_message
         self.scramble_expansion = prep.scramble_expansion
         self.scramble_order = prep.scramble_order
+        self.run_count_label = prep.run_count_label
+        self._set_run_count(0)
         self.scramble_expansion_title = prep.scramble_expansion_title
         self.scramble_expansion_moves = prep.scramble_expansion_moves
         self.facelet_editor = prep.facelet_editor
@@ -818,6 +820,7 @@ class MainWindow(QMainWindow):
             self._clear_solution("方塊狀態改變了，請重新求解。")
         if not self._run_queue:
             self._run_model = self._cube.copy()
+        self._set_run_count(self._run_count + 1)
         self._executed += tokens
         self._cube.apply_all(tokens)
         self._preview = self._cube.copy()
@@ -830,6 +833,11 @@ class MainWindow(QMainWindow):
         # 前一次還在播就只排進佇列，目前這一步播完會自己接下去
         if not was_running:
             self._run_next_move()
+
+    def _set_run_count(self, count: int) -> None:
+        """更新「執行打亂序列」按過的次數；從上次恢復原狀開始算，改了文字也繼續累計。"""
+        self._run_count = count
+        self.run_count_label.setText(f"已執行打亂序列 {count} 次")
 
     def _run_next_move(self) -> None:
         """播放佇列中的下一個轉動；播完再呼叫自己，直到佇列清空。"""
@@ -844,6 +852,7 @@ class MainWindow(QMainWindow):
         self._executed = []
         self._cube = CubeModel()
         self._preview = CubeModel()
+        self._set_run_count(0)
         self._clear_solution("")
 
     def _not_executed_reason(self) -> str | None:

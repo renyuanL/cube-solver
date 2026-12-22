@@ -1071,6 +1071,30 @@ def test_order_matches_pressing_run(
     assert window.scramble_order.text() == f"此序列執行 {count} 次會回到初始狀態"
 
 
+def test_run_count(make_window: Callable[..., MainWindow]) -> None:
+    """run-count：每按一次「執行打亂序列」加 1，改文字或隨機打亂不影響，恢復原狀歸零。"""
+    window = make_window()
+    label = window.run_count_label
+    assert label.text() == "已執行打亂序列 0 次"
+    window.scramble_edit.setPlainText("R U R' U'")
+    assert label.text() == "已執行打亂序列 0 次"
+    for count in range(1, 7):
+        window.run_button.click()
+        assert label.text() == f"已執行打亂序列 {count} 次"
+    assert window.view.model.is_solved()  # 6 次回到原狀，但次數不會自己歸零
+    window.scramble_edit.setPlainText("R Q")
+    window.run_button.click()  # 寫法不合法時按鈕停用，不算
+    window.random_button.click()
+    assert label.text() == "已執行打亂序列 6 次"
+    window.run_button.click()
+    assert label.text() == "已執行打亂序列 7 次"
+    window.restore_button.click()
+    assert label.text() == "已執行打亂序列 0 次"
+    window.run_button.click()
+    window.reset_cube_action.trigger()  # 選單的「重設為復原」也包含恢復原狀
+    assert label.text() == "已執行打亂序列 0 次"
+
+
 def test_restore_button(make_window: Callable[..., MainWindow]) -> None:
     """恢復原狀：六面完成、文字保留；再執行時從原狀開始。"""
     window = make_window()
