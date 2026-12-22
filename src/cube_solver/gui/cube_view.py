@@ -6,16 +6,22 @@
 
 座標換算：模型是 y 朝上（x→R、y→U、z→F），pyqtgraph 是 z 朝上，
 所以模型的 (x, y, z) 畫在 (x, -z, y)。這是一個旋轉（行列式為 1），轉動方向不會反過來。
+
+鏡子：左、下、後各一面，映出預設視角看不到的三面。鏡像是另外三組小方塊，每組掛在一個群組底下，
+群組的變換負責「左右相反並壓扁在鏡面上」；小方塊本身的擺放與真的方塊完全相同，所以動畫自動同步。
+壓扁等於從正面看進鏡子，每一格都是完整的正方形，也不需要很大的鏡子才照得到整顆方塊。
 """
 
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pyqtgraph.opengl as gl
 from PySide6.QtCore import QEvent, QTimer
-from PySide6.QtGui import QColor, QVector3D
+from PySide6.QtGui import QColor, QMatrix4x4, QVector3D
 
 from cube_solver.colors.scheme import RGBA, STANDARD, ColorScheme
 from cube_solver.gui import theme
@@ -31,7 +37,18 @@ HALF = 0.47
 FRAME_MS = 16
 """動畫每一格的間隔（約 60 fps）。"""
 DEFAULT_CAMERA = {"distance": 9, "elevation": 28, "azimuth": -60}
-"""預設視角：可以同時看到上、前、右三面。「重設視角」回到這裡。"""
+"""沒有鏡子時的預設視角：可以同時看到上、前、右三面。「重設視角」回到這裡。"""
+DEFAULT_FOV = 60
+MIRROR_CAMERA = {"distance": 24, "elevation": 33, "azimuth": -45}
+"""有鏡子時的預設視角：三面鏡子都不會被方塊擋住。"""
+MIRROR_FOV = 30
+MIRROR_DISTANCE = 5.1
+"""鏡面到方塊中心的距離；再近一點，鏡中的格子就會被方塊擋住。"""
+MIRROR_HALF = 2.3
+"""鏡面的半邊長；要放得下轉到一半時凸出來的角（1.5 × √2 ≈ 2.12）。"""
+MIRROR_FLATTEN = 0.02
+"""鏡像沿著鏡面法線壓扁的比例；保留一點厚度，前後遮擋才會正確。"""
+CUBE_HALF = 1.5
 
 _DIRECTIONS: tuple[Vec, ...] = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
 _AXES_GL = ((1, 0, 0), (0, 0, 1), (0, -1, 0))
@@ -85,11 +102,82 @@ def _cube_mesh() -> tuple[np.ndarray, np.ndarray]:
     return np.array(vertices), np.array(faces)
 
 
+def _mirror_cube_mesh() -> tuple[np.ndarray, np.ndarray]:
+    """鏡中的小方塊：一般的小方塊，每面再墊一片大一點的黑底（排在後 12 個三角形）。
+
+    鏡像被壓扁後，小方塊之間的縫隙會直接透到鏡面；有黑底，格線才會和真的方塊一樣是黑的。
+    """
+    vertices, faces = _cube_mesh()
+    backing = vertices.copy()
+    for i, direction in enumerate(_DIRECTIONS):
+        # 沿法線往內縮、往四周放大到剛好碰到隔壁的小方塊
+        normal = np.abs(to_gl(direction)) > 0
+        corners = slice(i * 4, i * 4 + 4)
+        backing[corners] *= np.where(normal, 0.4 / HALF, 0.5 / HALF)
+    return np.vstack([vertices, backing]), np.vstack([faces, faces + len(vertices)])
+
+
+def _square(axis: int, half: float, depth: float) -> gl.GLMeshItem:
+    """垂直於 pyqtgraph 某一軸的正方形。"""
+    u, w = (i for i in range(3) if i != axis)
+    vertices = np.zeros((4, 3))
+    vertices[:, axis] = depth
+    vertices[:, u] = [-half, half, half, -half]
+    vertices[:, w] = [-half, -half, half, half]
+    return gl.GLMeshItem(
+        vertexes=vertices, faces=np.array([[0, 1, 2], [0, 2, 3]]), smooth=False, glOptions="opaque"
+    )
+
+
+class _Mirror(gl.GLGraphicsItem.GLGraphicsItem):
+    """一面鏡子：鏡面、邊框與鏡中的 26 顆小方塊。
+
+    子項目用的是真實方塊的座標，由這個群組的變換映到鏡面上。
+    """
+
+    def __init__(self, axis: int) -> None:
+        super().__init__()
+        self.axis = axis
+        """鏡面垂直於 pyqtgraph 的哪一軸。"""
+        self.side = 0
+        """鏡子在該軸的正側（1）或負側（-1）；0 為尚未擺放。"""
+        self.frame = _square(axis, MIRROR_HALF + 0.12, 0)
+        self.glass = _square(axis, MIRROR_HALF, 0)
+        self.cubies: dict[Vec, gl.GLMeshItem] = {}
+        self.frame.setParentItem(self)
+        self.glass.setParentItem(self)
+
+    def place(self, side: int) -> None:
+        """把鏡子放到指定的那一側。"""
+        self.side = side
+        # 座標 c 映到 side×距離 − 壓扁×c：靠近鏡子的那一面在鏡中最靠近觀看者，與真的鏡子相同
+        scale, offset = [1.0, 1.0, 1.0], [0.0, 0.0, 0.0]
+        scale[self.axis] = -MIRROR_FLATTEN
+        offset[self.axis] = side * MIRROR_DISTANCE
+        matrix = QMatrix4x4()
+        matrix.translate(*offset)
+        matrix.scale(*scale)
+        self.setTransform(matrix)
+        # 鏡面與邊框在鏡像後方（子座標中是遠離鏡子的那一側）
+        for item, depth in ((self.glass, 3.0), (self.frame, 4.0)):
+            position = [0.0, 0.0, 0.0]
+            position[self.axis] = -side * depth
+            item.resetTransform()
+            item.translate(*position)
+
+    def set_colors(self, tokens: theme.Tokens) -> None:
+        """依主題設定鏡面與邊框的顏色。"""
+        for item, color in ((self.glass, tokens.mirror), (self.frame, tokens.mirror_frame)):
+            item.setColor(QColor(color))
+
+
 class CubeView(gl.GLViewWidget):
     """可用滑鼠拖曳旋轉視角的 3D 方塊。"""
 
     def __init__(self) -> None:
         super().__init__()
+        self._mirrors: list[_Mirror] = []
+        self._mirrors_visible = False
         self.reset_camera()
         self.setBackgroundColor(background_rgb(theme.current()))
         self.setMinimumSize(360, 360)
@@ -110,6 +198,8 @@ class CubeView(gl.GLViewWidget):
                     )
                     self.addItem(item)
                     self._items[(x, y, z)] = item
+        self._mirror_vertices, self._mirror_faces = _mirror_cube_mesh()
+        self._add_mirrors()
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._anim: _Animation | None = None
@@ -137,13 +227,28 @@ class CubeView(gl.GLViewWidget):
             item.setMeshData(
                 vertexes=self._vertices, faces=self._faces, faceColors=np.array(colors)
             )
-            item.resetTransform()
-            item.translate(*to_gl(pos))
+            # 後半是黑底
+            mirrored = gl.MeshData(
+                vertexes=self._mirror_vertices,
+                faces=self._mirror_faces,
+                faceColors=np.array(colors + [INNER] * len(colors)),
+            )
+            for mirror in self._mirrors:
+                mirror.cubies[pos].setMeshData(meshdata=mirrored)
+            for copy in self._copies(pos):
+                copy.resetTransform()
+                copy.translate(*to_gl(pos))
+
+    def _copies(self, pos: Vec) -> list[gl.GLMeshItem]:
+        """某個位置的小方塊與它在每面鏡子裡的鏡像；擺放方式永遠相同。"""
+        return [self._items[pos], *(mirror.cubies[pos] for mirror in self._mirrors)]
 
     def changeEvent(self, event: QEvent) -> None:  # noqa: N802  # Qt 的命名
         """App 的 palette 換了（主題切換）就跟著換背景色。"""
         if event.type() == QEvent.Type.PaletteChange:
             self.setBackgroundColor(background_rgb(theme.current()))
+            for mirror in self._mirrors:
+                mirror.set_colors(theme.current())
         super().changeEvent(event)
 
     def set_colors(self, scheme: ColorScheme) -> None:
@@ -154,7 +259,90 @@ class CubeView(gl.GLViewWidget):
     def reset_camera(self) -> None:
         """視角回到預設方位：旋轉、縮放與平移都還原，不影響方塊狀態與動畫。"""
         self.opts["center"] = QVector3D(0, 0, 0)
-        self.setCameraPosition(**DEFAULT_CAMERA)
+        self.opts["fov"] = MIRROR_FOV if self._mirrors_visible else DEFAULT_FOV
+        self.setCameraPosition(**(MIRROR_CAMERA if self._mirrors_visible else DEFAULT_CAMERA))
+
+    # ── 鏡子 ──────────────────────────────────────────────────────
+
+    def _add_mirrors(self) -> None:
+        for axis in range(3):
+            mirror = _Mirror(axis)
+            mirror.set_colors(theme.current())
+            mirror.setVisible(False)
+            for pos in self._items:
+                item = gl.GLMeshItem(
+                    vertexes=self._mirror_vertices,
+                    faces=self._mirror_faces,
+                    smooth=False,
+                    glOptions="opaque",
+                )
+                item.setParentItem(mirror)
+                mirror.cubies[pos] = item
+            self.addItem(mirror)
+            self._mirrors.append(mirror)
+        self._place_mirrors()
+
+    def mirrors_visible(self) -> bool:
+        """是否顯示鏡子。"""
+        return self._mirrors_visible
+
+    def set_mirrors_visible(self, visible: bool) -> None:
+        """顯示或隱藏三面鏡子。畫面範圍不同，所以視角會回到對應的預設方位；不影響動畫。"""
+        if visible == self._mirrors_visible:
+            return
+        self._mirrors_visible = visible
+        for mirror in self._mirrors:
+            mirror.setVisible(visible)
+        self.reset_camera()
+
+    def _place_mirrors(self) -> None:
+        """讓每面鏡子都在方塊的另一側，映出目前看不到的那一面。
+
+        預設視角下是左、下、後。使用者轉到能直接看見某一面時，對應的鏡子換到對面，
+        這樣每一面不是直接看得到，就是在鏡子裡，鏡子也不會擋在方塊前面。
+        （角度太斜時，鏡面仍可能被方塊遮住一部分。）
+        """
+        camera = self.cameraPosition()
+        for mirror in self._mirrors:
+            along = camera[mirror.axis]
+            # 超過方塊表面才看得見那一面；在那之前維持原位，避免在交界處來回跳
+            if mirror.side == 0:
+                mirror.place(-1 if along >= 0 else 1)
+            elif along * mirror.side > CUBE_HALF:
+                mirror.place(-mirror.side)
+
+    def setCameraPosition(self, *args: Any, **kwargs: Any) -> None:  # noqa: N802
+        """設定視角（pyqtgraph 的方法），並重新安排鏡子。"""
+        super().setCameraPosition(*args, **kwargs)
+        self._place_mirrors()
+
+    def orbit(self, azim: float, elev: float) -> None:
+        """拖曳旋轉視角（pyqtgraph 的方法），並重新安排鏡子。"""
+        super().orbit(azim, elev)
+        self._place_mirrors()
+
+    def pan(self, dx: float, dy: float, dz: float, relative: str = "global") -> None:
+        """平移視角（pyqtgraph 的方法），並重新安排鏡子。"""
+        super().pan(dx, dy, dz, relative)
+        self._place_mirrors()
+
+    def projectionMatrix(  # noqa: N802
+        self, region: tuple[int, int, int, int], viewport: tuple[int, int, int, int]
+    ) -> QMatrix4x4:
+        """有鏡子時，視野以較短的那一邊為準，任何長寬比都能看到全部的鏡子。"""
+        if not self._mirrors_visible:
+            return super().projectionMatrix(region, viewport)
+        _, _, width, height = viewport
+        slope = math.tan(math.radians(self.opts["fov"]) / 2)
+        if width < height:
+            slope *= height / width
+        distance = self.opts["distance"]
+        matrix = QMatrix4x4()
+        # 鏡像很薄，近平面不能太近，否則深度精度不夠會閃爍
+        matrix.perspective(
+            math.degrees(2 * math.atan(slope)), width / height, distance * 0.05, distance * 10
+        )
+        return matrix
 
     # ── 動畫 ──────────────────────────────────────────────────────
 
@@ -168,7 +356,12 @@ class CubeView(gl.GLViewWidget):
         """播放一步轉動的動畫；結束時顯示 `after` 並呼叫 `done`。"""
         turn = turn_for(token)
         axis_gl = _AXES_GL[turn.axis]
-        moving = [(pos, item) for pos, item in self._items.items() if pos[turn.axis] in turn.layers]
+        moving = [
+            (pos, item)
+            for pos in self._items
+            if pos[turn.axis] in turn.layers
+            for item in self._copies(pos)
+        ]
         total = 90.0 * turn.quarters
 
         def pose(progress: float) -> None:

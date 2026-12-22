@@ -51,6 +51,7 @@ class FakeView(QWidget):
         self.animated: list[str] = []
         self.color_schemes: list[str] = []
         self.camera_resets = 0
+        self.mirrors = False
 
     def set_model(self, model: CubeModel) -> None:
         self.model = model.copy()
@@ -70,6 +71,9 @@ class FakeView(QWidget):
 
     def reset_camera(self) -> None:
         self.camera_resets += 1
+
+    def set_mirrors_visible(self, visible: bool) -> None:
+        self.mirrors = visible
 
 
 @pytest.fixture
@@ -904,6 +908,24 @@ def test_reset_view_from_menu(solved_window: MainWindow) -> None:
     assert window.view.camera_resets == 1
     assert window.player.index == index
     assert window.view.model.facelets() == state
+
+
+def test_mirrors_from_view_menu(
+    solved_window: MainWindow, make_window: Callable[..., MainWindow], settings: UiSettings
+) -> None:
+    """「檢視 → 顯示鏡子」預設勾選；取消後隱藏並記住，方塊狀態與播放位置不變。"""
+    window = solved_window
+    window.next_button.click()
+    assert window.player is not None
+    assert window.mirrors_action.isChecked() and window.view.mirrors
+    index, state = window.player.index, window.view.model.facelets()
+    window.mirrors_action.trigger()
+    assert not window.view.mirrors
+    assert window.player.index == index
+    assert window.view.model.facelets() == state
+    # 下次啟動沿用
+    again = make_window(ui_settings=settings)
+    assert not again.mirrors_action.isChecked() and not again.view.mirrors
 
 
 def test_display_mode_from_view_menu(solved_window: MainWindow) -> None:

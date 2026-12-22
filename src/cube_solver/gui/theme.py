@@ -59,6 +59,10 @@ class Tokens:
     on_primary: str
     view: str
     """3D 方塊的背景。"""
+    mirror: str
+    """3D 鏡子的鏡面。"""
+    mirror_frame: str
+    """3D 鏡子的邊框。"""
 
 
 LIGHT = Tokens(
@@ -78,6 +82,8 @@ LIGHT = Tokens(
     primary="#1d1d1f",
     on_primary="#ffffff",
     view="#ececf0",
+    mirror="#d3deec",
+    mirror_frame="#8f9bad",
 )
 
 DARK = Tokens(
@@ -97,6 +103,8 @@ DARK = Tokens(
     primary="#f2f2f4",
     on_primary="#1e1e20",
     view="#161618",
+    mirror="#2f3a49",
+    mirror_frame="#6b788c",
 )
 
 _current = LIGHT

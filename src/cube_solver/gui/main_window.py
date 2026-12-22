@@ -122,6 +122,8 @@ class CubeViewLike(Protocol):
 
     def reset_camera(self) -> None: ...
 
+    def set_mirrors_visible(self, visible: bool) -> None: ...
+
 
 class MainWindow(QMainWindow):
     """魔術方塊求解器的主視窗。"""
@@ -428,6 +430,10 @@ class MainWindow(QMainWindow):
             self.display_actions[mode] = action
         view_menu.addMenu(display_menu)
         view_menu.addSeparator()
+        self.mirrors_action = QAction("顯示鏡子", self)
+        self.mirrors_action.setCheckable(True)
+        self.mirrors_action.toggled.connect(self.set_mirrors_visible)
+        view_menu.addAction(self.mirrors_action)
         self.reset_view_action = self._action("重設視角", self.reset_view)
         view_menu.addAction(self.reset_view_action)
 
@@ -469,6 +475,7 @@ class MainWindow(QMainWindow):
         for button in self.display_buttons.buttons():
             button.setChecked(button.property("mode") == display)
         self.display_actions[display].setChecked(True)
+        self.mirrors_action.setChecked(self._settings.show_mirrors)
         self._load_color_schemes()
 
     def _load_color_schemes(self) -> None:
@@ -972,6 +979,11 @@ class MainWindow(QMainWindow):
     def reset_view(self) -> None:
         """視角回到預設方位；方塊狀態與播放位置不變。"""
         self._view.reset_camera()
+
+    def set_mirrors_visible(self, visible: bool) -> None:
+        """顯示或隱藏 3D 的三面鏡子並記住選擇；方塊狀態與播放位置不變。"""
+        self._view.set_mirrors_visible(visible)
+        self._settings.show_mirrors = visible
 
     def reset_cube(self) -> None:
         """重設為復原：清空輸入與解法，3D 為復原狀態。"""

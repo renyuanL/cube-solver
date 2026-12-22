@@ -88,6 +88,16 @@ class UiSettings:
         self._qs.sync()
 
     @property
+    def show_mirrors(self) -> bool:
+        """3D 方塊旁是否顯示鏡子（預設顯示）。"""
+        return str(self._qs.value("show_mirrors", "true")).lower() == "true"
+
+    @show_mirrors.setter
+    def show_mirrors(self, value: bool) -> None:
+        self._qs.setValue("show_mirrors", "true" if value else "false")
+        self._qs.sync()
+
+    @property
     def solve_settings_collapsed(self) -> bool:
         """求解頁的設定區是否摺疊。"""
         return str(self._qs.value("solve_settings_collapsed", "false")).lower() == "true"
