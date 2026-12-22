@@ -75,6 +75,9 @@ class PreparePage(QWidget):
         self.scramble_edit.setFixedHeight(96)
         self.scramble_message = _message_label("error")
         self.scramble_message.hide()
+        # 變數的提醒：名稱和轉法相同，或只有定義、還沒有要執行的序列
+        self.scramble_note = _message_label("caption")
+        self.scramble_note.hide()
         # 含括號群組時顯示展開預覽；和錯誤訊息同一位置，兩者不同時出現。
         # 標題「展開（N 步）」和轉法分成兩行：複製時只拿到轉法，不必再刪前綴。
         # 用次要文字色（caption）而不是更淡的 muted：這是使用者會讀、會複製的內容，對比要夠
@@ -97,6 +100,7 @@ class PreparePage(QWidget):
         # 否則多出的空間會被攤進元件之間。轉法換行時是轉法標籤在變大小，所以也要監看
         for watched in (
             self.scramble_message,
+            self.scramble_note,
             self.scramble_expansion,
             self.scramble_expansion_moves,
             self.scramble_order,
@@ -111,6 +115,7 @@ class PreparePage(QWidget):
         col.addWidget(section_label("打亂序列"))
         col.addWidget(self.scramble_edit)
         col.addWidget(self.scramble_message)
+        col.addWidget(self.scramble_note)
         col.addWidget(self.scramble_expansion)
         col.addWidget(self.scramble_order)
         col.addWidget(self.run_count_label)

@@ -56,6 +56,10 @@ class UnsupportedMoveError(NotationError):
     """本版不支援的轉法（寬層轉、M/E/S）。"""
 
 
+class MacroError(NotationError):
+    """打亂序列裡的變數寫法錯誤（名稱、引號、空的定義，或變數直接加撇號與數字）。"""
+
+
 class GroupSyntaxError(NotationError):
     """括號群組寫法錯誤。
 

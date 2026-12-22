@@ -129,6 +129,14 @@ def has_groups(seq: Sequence) -> bool:
     return any(isinstance(node, Group) for node in seq)
 
 
+def leaves(seq: Sequence) -> list[str]:
+    """樹裡所有的原始 token，依出現順序。"""
+    result: list[str] = []
+    for node in seq:
+        result += [node.token] if isinstance(node, Leaf) else leaves(node.body)
+    return result
+
+
 def invert(tokens: list[str]) -> list[str]:
     """標準 token 序列的逆序列。
 
@@ -153,7 +161,13 @@ def expand(seq: Sequence, expand_leaf: Callable[[str], list[str]]) -> list[str]:
     result: list[str] = []
     for node in seq:
         if isinstance(node, Leaf):
-            result += expand_leaf(node.token)
+            tokens = expand_leaf(node.token)
+            # 變數可以引用變數，不用次方也能越疊越長
+            if len(tokens) > 1 and len(result) + len(tokens) > MAX_LENGTH:
+                raise GroupSyntaxError(
+                    f"展開後超過 {MAX_LENGTH:,} 步，請縮短序列：{node.token}", node.token
+                )
+            result += tokens
             continue
         body = expand(node.body, expand_leaf)
         # 先算長度再展開：超過上限就不必真的產生那麼長的串列

@@ -33,6 +33,11 @@ def is_rotation(token: str) -> bool:
     return _ROTATION_RE.match(token) is not None
 
 
+def is_face(token: str) -> bool:
+    """是否為 18 種面轉（含 `R2'` 寫法）。"""
+    return _FACE_RE.match(token) is not None
+
+
 def is_unsupported(token: str) -> bool:
     """是否為本版不支援的轉法（寬層轉、M/E/S）。"""
     return _UNSUPPORTED_RE.match(token) is not None

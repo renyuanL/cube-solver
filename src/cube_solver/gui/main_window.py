@@ -54,7 +54,7 @@ from cube_solver.gui.solution_panel import SolutionPanel
 from cube_solver.gui.solve_bar import SolveBar
 from cube_solver.gui.solve_worker import FunctionThread
 from cube_solver.gui.widgets import PaneSplitter, StepTabs
-from cube_solver.notation import grouping, mapping, standard
+from cube_solver.notation import macros, mapping, standard
 
 PAGE_PREPARE = 0
 PAGE_SOLVE = 1
@@ -270,6 +270,7 @@ class MainWindow(QMainWindow):
         self.display_buttons = prefs.display_buttons
         self.scramble_edit = prep.scramble_edit
         self.scramble_message = prep.scramble_message
+        self.scramble_note = prep.scramble_note
         self.scramble_expansion = prep.scramble_expansion
         self.scramble_order = prep.scramble_order
         self.run_count_label = prep.run_count_label
@@ -748,25 +749,41 @@ class MainWindow(QMainWindow):
     def _parse_scramble(self) -> list[str] | None:
         """解析打亂欄位，回傳標準記號的轉動；不合法時回傳 None。不會轉動方塊。
 
-        不合法時顯示錯誤，含括號群組時顯示展開預覽（兩者不同時出現）。
+        不合法時顯示錯誤，含括號群組或變數時顯示展開預覽（兩者不同時出現）。
         """
         message = self.scramble_message
         text = self.scramble_edit.toPlainText()
         try:
-            tree = grouping.parse(text)
-            tokens = mapping.expand_text(text, self._notes())
+            notes = self._notes()
+            program = mapping.expand_program(text, notes)
         except CubeSolverError as e:
             message.setText(self._format_error(e))
             message.show()
+            self.scramble_note.hide()
             self.scramble_expansion.hide()
             self.scramble_order.hide()
             self._update_run_enabled(False)
             return None
         message.hide()
-        self._show_expansion(tokens if grouping.has_groups(tree) else None)
+        tokens = program.tokens
+        self._show_variable_note(program, notes)
+        self._show_expansion(tokens if program.has_groups or program.uses_variables else None)
         self._show_order(tokens)
         self._update_run_enabled(bool(tokens))
         return tokens
+
+    def _show_variable_note(self, program: macros.Program, notes: mapping.Notation | None) -> None:
+        """提醒哪些變數蓋過了同名的轉法或自訂代號；只有定義時說明還缺要執行的序列。"""
+        aliases = notes.aliases if notes is not None else {}
+        same = [n for n in program.variables if macros.is_move(n) or n in aliases]
+        lines = []
+        if same:
+            names = "、".join(same)
+            lines.append(f"注意：{names} 已定義為變數，定義之後的 {names} 不再是原本的轉法")
+        if program.variables and not program.tokens:
+            lines.append("目前只有變數定義，請再加一行要執行的序列")
+        self.scramble_note.setText("\n".join(lines))
+        self.scramble_note.setVisible(bool(lines))
 
     def _show_expansion(self, tokens: list[str] | None) -> None:
         """展開預覽：用目前的記號收回代號，步數只算面轉；太長時截斷。`None` 代表不顯示。"""
@@ -862,8 +879,11 @@ class MainWindow(QMainWindow):
         """
         if self._executed or not self.scramble_edit.toPlainText().strip():
             return None
-        if self._parse_scramble() is None:
+        tokens = self._parse_scramble()
+        if tokens is None:
             return self.scramble_message.text()
+        if not tokens:
+            return None  # 只有註解或變數定義，沒有東西可執行
         return "打亂序列還沒執行，請先在「準備方塊」按「執行打亂序列」。"
 
     def load_editor_from_scramble(self) -> None:

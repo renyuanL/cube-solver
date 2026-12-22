@@ -1095,6 +1095,37 @@ def test_run_count(make_window: Callable[..., MainWindow]) -> None:
     assert label.text() == "已執行打亂序列 0 次"
 
 
+def test_variables_in_scramble(make_window: Callable[..., MainWindow]) -> None:
+    """move-variables：使用者的範例原樣執行；預覽展開結果，並提醒 B 不再是面轉。"""
+    window = make_window()
+    window.scramble_edit.setPlainText('A= " R U R\' "\nB= " A U2 (A)-1"\nB  # 執行這行')
+    assert window.scramble_message.isHidden()
+    assert "B 已定義為變數" in window.scramble_note.text()
+    assert window.scramble_expansion_title.text() == "展開（7 步）"
+    assert window.scramble_expansion_moves.text() == "R U R' U2 R U' R'"
+    window.run_button.click()
+    expected = ["R", "U", "R'", "U2", "R", "U'", "R'"]
+    assert window.view.animated == expected
+    model = CubeModel()
+    model.apply_all(expected)
+    assert window.view.model.facelets() == model.facelets()
+
+
+def test_variable_messages(make_window: Callable[..., MainWindow]) -> None:
+    """名稱不衝突時不提醒；只有定義時說明還缺序列；寫成 A' 時指出要用 (A)-1。"""
+    window = make_window()
+    window.scramble_edit.setPlainText("A = R U")
+    assert window.scramble_note.text() == "目前只有變數定義，請再加一行要執行的序列"
+    assert not window.run_button.isEnabled()
+    window.scramble_edit.setPlainText("A = R U\nA")
+    assert window.scramble_note.isHidden()
+    assert window.run_button.isEnabled()
+    window.scramble_edit.setPlainText("A = R U\nA'")
+    assert "(A)-1" in window.scramble_message.text()
+    assert window.scramble_note.isHidden() and window.scramble_expansion.isHidden()
+    assert not window.run_button.isEnabled()
+
+
 def test_restore_button(make_window: Callable[..., MainWindow]) -> None:
     """恢復原狀：六面完成、文字保留；再執行時從原狀開始。"""
     window = make_window()

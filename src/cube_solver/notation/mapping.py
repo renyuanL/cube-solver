@@ -13,7 +13,8 @@ aliases:
 - `collapse`：標準記號 → 自訂代號，用最長匹配；收不掉的保留標準記號。
   對應到本版不支援的轉法（寬層轉、M/E/S）的代號不用於輸出。
 - `translate`：一段打亂從一種記號換成另一種（介面切換「轉動記號」時用）。
-- `expand_text`：打亂文字 → 標準 token 的唯一入口，支援括號群組與次方（見 grouping.py）。
+- `expand_program`：打亂文字的唯一解析入口，支援變數與註解（見 macros.py）、
+  括號群組與次方（見 grouping.py）；`expand_text` 只取要執行的標準 token。
 """
 
 from dataclasses import dataclass
@@ -21,8 +22,8 @@ from pathlib import Path
 
 import yaml
 
-from cube_solver.errors import InvalidInputError, UnsupportedMoveError
-from cube_solver.notation import grouping, standard
+from cube_solver.errors import GroupSyntaxError, InvalidInputError, UnsupportedMoveError
+from cube_solver.notation import grouping, macros, standard
 
 PRESET_DIR = Path(__file__).resolve().parent / "presets"
 STANDARD = "standard"
@@ -102,15 +103,21 @@ def expand(tokens: list[str], notation: Notation | None) -> list[str]:
     return result
 
 
+def expand_program(text: str, notation: Notation | None) -> macros.Program:
+    """打亂文字 → 要執行的標準 token 與其中的變數。例外與 `expand_text` 相同。"""
+    return macros.evaluate(text, lambda token: expand([token], notation))
+
+
 def expand_text(text: str, notation: Notation | None) -> list[str]:
-    """打亂文字（可含自訂代號、x/y/z 與括號群組）→ 標準 token。
+    """打亂文字（可含變數定義、註解、自訂代號、x/y/z 與括號群組）→ 標準 token。
 
     Raises:
+        MacroError: 變數寫法錯誤。
         GroupSyntaxError: 括號群組寫法錯誤。
         UnsupportedMoveError: 代號或 token 是本版不支援的轉法。
         UnknownTokenError: 未定義的代號。
     """
-    return grouping.expand(grouping.parse(text), lambda token: expand([token], notation))
+    return expand_program(text, notation).tokens
 
 
 def collapse(tokens: list[str], notation: Notation | None) -> list[str]:
@@ -146,7 +153,7 @@ def translate(text: str, source: Notation | None, target: Notation | None) -> st
     """把一段打亂從 `source` 記號換成 `target` 記號（`None` 代表標準記號）。
 
     做法：先用 `source` 展開成標準記號，再用 `target` 做最長匹配。
-    括號群組與次方原樣保留，只轉換括號內的代號；最長匹配不跨越括號，否則就得改寫群組結構。
+    變數、註解、括號群組與次方原樣保留，只轉換括號內的代號；最長匹配不跨越括號，否則就得改寫群組結構。
     最後再用 `target` 展開一次驗證：如果代號跟標準記號同名（例如把 `R` 定義成 `U`），
     轉出來的文字會被讀成別的轉法；這時寧可報錯，也不能偷偷改變方塊狀態。
 
@@ -154,23 +161,59 @@ def translate(text: str, source: Notation | None, target: Notation | None) -> st
         UnknownTokenError: 有未定義的代號。
         UnsupportedMoveError: 有本版不支援的轉法。
         GroupSyntaxError: 括號群組寫法錯誤。
+        MacroError: 變數寫法錯誤。
         NotationConflictError: 轉換結果無法還原原本的轉法。
     """
+    variables: set[str] = set()  # 到目前這一行為止定義過的變數，不轉換
 
     def convert(seq: grouping.Sequence) -> list[str]:
         parts: list[str] = []
         run: list[str] = []  # 同一層連續的葉子（已展開成標準記號），遇到群組或結尾時一起收合
         for node in seq:
             if isinstance(node, grouping.Leaf):
-                run += expand([node.token], source)
+                if node.token not in variables:
+                    run += expand([node.token], source)
+                    continue
+                parts += collapse(run, target)
+                run = []
+                parts.append(node.token)
                 continue
             parts += collapse(run, target)
             run = []
             parts.append("(" + " ".join(convert(node.body)) + ")" + node.suffix)
         return parts + collapse(run, target)
 
-    result = " ".join(convert(grouping.parse(text)))
-    if expand_text(result, target) != expand_text(text, source):
+    def convert_code(code: str) -> str:
+        return " ".join(convert(grouping.parse(code)))
+
+    before = expand_program(text, source)  # 先確認原文合法，下面就不必再處理錯誤
+    if macros.is_plain(text):
+        result = convert_code(text)
+    else:
+        lines = []
+        pending: list[macros.Line] = []
+
+        def flush() -> None:
+            # 逐行轉換才能保留換行與註解；括號跨行時只能合成一行，註解移到最後
+            try:
+                lines.extend(line.before + convert_code(line.code) + line.after for line in pending)
+            except GroupSyntaxError:
+                code = convert_code("\n".join(line.code for line in pending))
+                notes = " ".join(line.after.strip() for line in pending if line.after.strip())
+                lines.append(f"{code}  {notes}".rstrip())
+            pending.clear()
+
+        for line in macros.split(text):
+            if line.name is None:
+                pending.append(line)
+                continue
+            flush()
+            lines.append(line.before + convert_code(line.code) + line.after)
+            variables.add(line.name)
+        flush()
+        result = "\n".join(lines)
+    after = expand_program(result, target)
+    if (after.tokens, after.variables) != (before.tokens, before.variables):
         name = target.name if target is not None else STANDARD
         raise NotationConflictError(
             f"記號 {name} 的代號與標準記號衝突，無法完整表示這段打亂，請調整代號名稱"
