@@ -62,7 +62,7 @@ Node = Leaf | Group
 Sequence = tuple[Node, ...]
 
 
-def _parse_power(suffix: str) -> int:
+def parse_power(suffix: str) -> int:
     """撇號只影響方向，負號代表取逆；省略數字時做一次。"""
     if not suffix:
         return 1
@@ -117,7 +117,7 @@ def parse(text: str) -> Sequence:
             body = stack.pop()
             if not body:
                 raise GroupSyntaxError("括號裡面沒有轉法", "()")
-            stack[-1].append(Group(tuple(body), _parse_power(value), value))
+            stack[-1].append(Group(tuple(body), parse_power(value), value))
         else:
             stack[-1].append(Leaf(value))
     if len(stack) > 1:

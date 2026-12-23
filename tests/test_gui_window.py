@@ -1114,7 +1114,7 @@ def test_variables_in_scramble(make_window: Callable[..., MainWindow]) -> None:
 
 
 def test_variable_messages(make_window: Callable[..., MainWindow]) -> None:
-    """名稱不衝突時不提醒；只有定義時說明還缺序列；寫成 A' 時指出要用 (A)-。"""
+    """名稱不衝突時不提醒；只有定義時說明還缺序列；寫成 A' 時指出要用 A-。"""
     window = make_window()
     window.scramble_edit.setPlainText("A = R U")
     assert window.scramble_note.text() == "目前只有變數定義，請再加一行要執行的序列"
@@ -1123,7 +1123,7 @@ def test_variable_messages(make_window: Callable[..., MainWindow]) -> None:
     assert window.scramble_note.isHidden()
     assert window.run_button.isEnabled()
     window.scramble_edit.setPlainText("A = R U\nA'")
-    assert "(A)-" in window.scramble_message.text()
+    assert "A-" in window.scramble_message.text()
     assert window.scramble_note.isHidden() and window.scramble_expansion.isHidden()
     assert not window.run_button.isEnabled()
 

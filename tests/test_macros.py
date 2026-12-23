@@ -44,6 +44,11 @@ def test_user_example() -> None:
         ("A = R U\n(A)3", "R U R U R U"),
         ("A = R U\n(A)-1 (A)'", "U' R' R' U'"),
         ("A = R U\n(A)-", "U' R'"),
+        ("A = R U\nA-", "U' R'"),  # 變數取逆可以省略括號
+        ("A = R U\nA-1 A-2", "U' R' U' R' U' R'"),
+        ("A = R U\n(A- F)-", "F' R U"),
+        ("A = R U\nB = A F A-\nB- B", "R U F' U' R' R U F U' R'"),
+        ("B = R U\nB-", "U' R'"),
         ("軛= R U\n軛2= R U2\n執行1= (軛2) U (軛)-\n#---\n(執行1)-", "R U U' U2 R'"),
         ("A = R U\n(A F)-2", "F' U' R' F' U' R'"),
         ("B = B U\nB", "B U"),  # 定義自己的右邊仍是面轉
@@ -59,10 +64,10 @@ def test_variables(text: str, expected: str) -> None:
     assert _expand(text) == expected
 
 
-@pytest.mark.parametrize("token", ["A'", "A2", "A2'", "A-1", "A-", "(A' U)2"])
+@pytest.mark.parametrize("token", ["A'", "A2", "A2'", "A-'", "A-1'", "(A' U)2"])
 def test_suffix_on_variable_is_rejected(token: str) -> None:
-    """變數不能直接加撇號或數字，錯誤說明正確寫法。"""
-    with pytest.raises(MacroError, match=r"A 是變數.*請寫 \(A\)"):
+    """變數不能直接加撇號或正次方，錯誤說明正確寫法。"""
+    with pytest.raises(MacroError, match=r"A 是變數.*請寫 (\(A\)|A-)"):
         _expand(f"A = R U\n{token}")
 
 
@@ -81,6 +86,20 @@ def test_variable_named_like_face(token: str) -> None:
 def test_bad_definition(text: str) -> None:
     with pytest.raises(NotationError):
         _expand(text)
+
+
+@pytest.mark.parametrize("token", ["A-0", "A-1000", "A--", "A-U"])
+def test_bad_inverse(token: str) -> None:
+    """次方的範圍與括號相同；沒有空白隔開的寫法報錯。"""
+    with pytest.raises(NotationError):
+        _expand(f"A = R U\n{token}")
+
+
+def test_inverse_without_brackets_only_for_variables() -> None:
+    """面轉的反向仍寫 R'，沒定義的名稱加 - 也報錯。"""
+    for token in ("R-", "A-", "B-"):
+        with pytest.raises(UnknownTokenError):
+            _expand(token)
 
 
 def test_undefined_and_broken_definitions() -> None:
@@ -112,6 +131,11 @@ def test_translate_keeps_variables_and_comments() -> None:
     converted = mapping.translate(text, None, ALIASES)
     assert converted == 'A= " 右上 F "  # 定義\nB = A U2 (A)-1\n\nB 右上  # 執行'
     assert mapping.translate(converted, ALIASES, None) == text
+
+
+def test_translate_keeps_inverse_without_brackets() -> None:
+    converted = mapping.translate("A = R U\nA- R U A-2", None, ALIASES)
+    assert converted == "A = 右上\nA- 右上 A-2"
 
 
 def test_translate_group_across_lines() -> None:

@@ -2,7 +2,7 @@
 
 ```
 A = " R U R' "      # 引號可有可無
-B = " A U2 (A)- "   # 定義可以引用前面的變數
+B = " A U2 A- "     # 定義可以引用前面的變數
 B                   # 不是定義的行就是要執行的序列
 ```
 
@@ -11,14 +11,15 @@ B                   # 不是定義的行就是要執行的序列
 - `#` 之後到行尾是註解
 - `名稱 = 序列` 定義變數；從下一行開始生效，重複定義時以後面的為準
 - 變數優先於轉法：定義了 `B` 之後，`B` 就不再是面轉。定義之前（包含它自己的定義）仍是面轉
-- 重複與取逆一律用括號次方：`(A)2`、`(A)-`（也可寫 `(A)-1`）。`A'`、`A2` 會報錯，
+- 取逆寫 `A-`，等同 `(A)-`；負次方 `A-2` 等同 `(A)-2`。面轉沒有這種寫法，不會看錯
+- 重複要用括號：`(A)2`。`A'`、`A2` 會報錯，
   因為 `'` 只用於單一步的反向；變數名稱是 `B` 時若放行，`B'` 看起來又和面轉一模一樣
 
 這個模組只負責「行」與變數；括號由 grouping.py 處理，自訂代號由呼叫端傳入 `expand_leaf` 展開。
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 
 from cube_solver.errors import GroupSyntaxError, MacroError
@@ -29,6 +30,7 @@ FENCES = ("'''", '"""')
 
 _DOUBLE_QUOTES = '"“”'
 _SUFFIX_RE = re.compile(r"'|\d+'?|-\d*'?")
+_INVERSE_RE = re.compile(r"-\d*")
 
 
 @dataclass(frozen=True)
@@ -129,17 +131,24 @@ def is_plain(text: str) -> bool:
     )
 
 
-def check_leaf(token: str, names: set[str]) -> None:
-    """變數後面直接加次方或撇號時報錯，並說明正確寫法。"""
-    if token in names:
-        return
+def split_variable(token: str, names: Collection[str]) -> tuple[str, str] | None:
+    """`A` → (`A`, 空字串)、`A-2` → (`A`, `-2`)；不是變數時為 None。"""
+    # 變數名稱不含 `-`，所以從第一個 `-` 切開就好
+    name, minus, digits = token.partition("-")
+    if name in names and (not minus or _INVERSE_RE.fullmatch(minus + digits)):
+        return name, minus + digits
+    return None
+
+
+def check_leaf(token: str, names: Collection[str]) -> None:
+    """變數後面直接加正次方或撇號時報錯，並說明正確寫法。"""
     for name in sorted(names, key=len, reverse=True):
         suffix = token[len(name) :]
         if token.startswith(name) and _SUFFIX_RE.fullmatch(suffix):
             if suffix[0].isdigit():
                 hint = f"重複請寫 ({name}){suffix.removesuffix(chr(39))}"
             else:
-                hint = f"取逆請寫 ({name})-"
+                hint = f"取逆請寫 {name}-"
             raise MacroError(f"{name} 是變數，不能寫成 {token}；{hint}", token)
 
 
@@ -159,16 +168,24 @@ def evaluate(text: str, expand_leaf: Callable[[str], list[str]]) -> Program:
     variables = program.variables
 
     def leaf(token: str) -> list[str]:
-        check_leaf(token, set(variables))
-        if token in variables:
-            return list(variables[token])
-        return expand_leaf(token)
+        found = split_variable(token, variables)
+        if found is None:
+            check_leaf(token, variables)
+            return expand_leaf(token)
+        name, suffix = found
+        if not suffix:
+            return list(variables[name])
+        # 當成 `(A)-n` 展開，次方與長度的上限才會相同
+        group = grouping.Group((grouping.Leaf(name),), grouping.parse_power(suffix), suffix)
+        return grouping.expand((group,), leaf)
 
     def run(codes: list[str]) -> None:
         # 連續幾行合起來解析：括號可以跨行
         tree = grouping.parse("\n".join(codes))
         program.has_groups |= grouping.has_groups(tree)
-        program.uses_variables |= any(token in variables for token in grouping.leaves(tree))
+        program.uses_variables |= any(
+            split_variable(token, variables) for token in grouping.leaves(tree)
+        )
         program.tokens += grouping.expand(tree, leaf)
         if len(program.tokens) > grouping.MAX_LENGTH:
             raise GroupSyntaxError(f"展開後超過 {grouping.MAX_LENGTH:,} 步，請縮短序列", "")

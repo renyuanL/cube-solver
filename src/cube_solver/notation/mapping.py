@@ -171,7 +171,7 @@ def translate(text: str, source: Notation | None, target: Notation | None) -> st
         run: list[str] = []  # 同一層連續的葉子（已展開成標準記號），遇到群組或結尾時一起收合
         for node in seq:
             if isinstance(node, grouping.Leaf):
-                if node.token not in variables:
+                if macros.split_variable(node.token, variables) is None:
                     run += expand([node.token], source)
                     continue
                 parts += collapse(run, target)
