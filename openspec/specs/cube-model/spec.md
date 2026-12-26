@@ -20,7 +20,7 @@
 - **THEN** 狀態回到原狀
 
 ### Requirement: 核心只有 18 種面轉
-核心 MUST 只認標準 18 種面轉（U U2 U' … B'）。整顆轉動（x/y/z）與自訂代號 SHALL 全部在 notation 層轉換。本版不支援中間層（M/E/S）與寬層轉。
+核心 MUST 只認標準 18 種面轉（U U2 U' … B'）。整顆轉動（x/y/z）、寬層轉、中間層（M/E/S）與自訂代號 SHALL 全部在 notation 層轉換。
 
 #### Scenario: 標準記號解析
 - **WHEN** 呼叫 `parse("R U' F2")`

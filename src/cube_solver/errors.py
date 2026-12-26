@@ -53,7 +53,7 @@ class UnknownTokenError(NotationError):
 
 
 class UnsupportedMoveError(NotationError):
-    """本版不支援的轉法（寬層轉、M/E/S）。"""
+    """本版不支援的轉法：用數字指定層數（`3Rw`），或在只接受面轉的地方用了寬層轉、M/E/S。"""
 
 
 class MacroError(NotationError):

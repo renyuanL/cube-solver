@@ -7,7 +7,7 @@
 ## Requirements
 
 ### Requirement: 代號 preset 格式
-代號 preset SHALL 放在 `notation/presets/*.yaml`，格式為 `name` + `aliases: {代號: "標準序列"}`，支援一對一（`A → R`）與一對多（`Sx → R U R' U'`），序列可含整顆轉動 x/y/z 與括號群組（如 `"(R U R' U')2"`，規則同打亂輸入）。記號清單以檔名列出，`standard` 為內建標準記號。
+代號 preset SHALL 放在 `notation/presets/*.yaml`，格式為 `name` + `aliases: {代號: "標準序列"}`，支援一對一（`A → R`）與一對多（`Sx → R U R' U'`），序列可含整顆轉動 x/y/z、寬層轉、中間層與括號群組（如 `"(R U R' U')2"`，規則同打亂輸入）。記號清單以檔名列出，`standard` 為內建標準記號。
 
 #### Scenario: 代號來回轉換一致
 - **WHEN** 以 `expand(tokens)` 把自訂代號展開成標準記號，再以 `collapse(moves)` 轉回
@@ -32,14 +32,14 @@
 - **THEN** 顯示為 `右上 F2`
 
 ### Requirement: 不支援的轉法與未定義代號
-對應到本版不支援的轉法（寬層轉、M/E/S）的代號 MUST NOT 用於輸出，該位置一律顯示標準記號；若出現在輸入的打亂中，系統 SHALL 回報錯誤並指出該 token。未定義的代號也 SHALL 回報錯誤並指出是哪一個 token（介面顯示該 token）。
+對應到不支援的轉法（用數字指定層數，例如 `3Rw`）的代號 MUST NOT 用於輸出，該位置一律顯示標準記號；若出現在輸入的打亂中，系統 SHALL 回報錯誤並指出該 token。未定義的代號也 SHALL 回報錯誤並指出是哪一個 token（介面顯示該 token）。
 
 #### Scenario: 未定義代號
 - **WHEN** 打亂含未定義的代號
 - **THEN** 回報錯誤，並指出該 token
 
 #### Scenario: 不支援的轉法不出現在輸出
-- **WHEN** 對照表含 `Mx: "M"`
+- **WHEN** 對照表含 `W: "3Rw"`
 - **THEN** 該代號不出現在輸出，也不出現在提供給介面的代號對照中
 
 ### Requirement: 代號對照供介面使用
@@ -47,7 +47,7 @@
 
 #### Scenario: 取得代號對照
 - **WHEN** 呼叫 `notation_aliases()`
-- **THEN** `standard` 為 `{}`，`mine` 含 `Sx: ["R", "U", "R'", "U'"]` 且不含 `Mx`
+- **THEN** `standard` 為 `{}`，`mine` 含 `Sx: ["R", "U", "R'", "U'"]` ，也含 `Mx: ["M"]`
 
 ### Requirement: 整顆轉動與視角
 `frame.py` SHALL 提供 24 種視角與 x/y/z 的換算表。輸入的打亂可以含 x/y/z；`strip_rotations(moves)` 把它換算成後續面轉的重新對應，核心不需要知道視角。解法以打亂結束時的視角表示。
@@ -55,6 +55,27 @@
 #### Scenario: 含整顆轉動的打亂
 - **WHEN** 打亂含 x/y/z
 - **THEN** 核心收到的只有面轉，且求出的解在打亂結束時的視角下能復原
+
+### Requirement: 寬層轉與中間層
+打亂輸入、變數與代號定義 SHALL 支援寬層轉（`u r f d l b`，也可寫 `Uw Rw Fw Dw Lw Bw`，展開後統一成小寫）與中間層（`M E S`），後綴與面轉相同。M 與 L、E 與 D、S 與 F 同方向。展開後 MUST 保留為一步，取逆與逐步反向的規則同面轉。
+
+交給核心時 `strip_rotations` SHALL 換算成面轉加整顆轉動：`M = L' R x'`、`E = U D' y'`、`S = F' B z`；寬層轉等於外層加中間層（`r = R M'`、`l = L M`、`u = U E'`、`d = D E`、`f = F S`、`b = B S'`），化簡後為 `r = L x`、`l = R x'`、`u = D y`、`d = U y'`、`f = B z`、`b = F z'`。求解的輸出不使用寬層轉與中間層；只接受面轉的地方（限定轉法、`target_moves`）MUST 回報錯誤。
+
+#### Scenario: 換算等式
+- **WHEN** 在不同拿法下分別執行上列等式的兩邊
+- **THEN** 方塊狀態與結束時的視角相同（pytest）
+
+#### Scenario: 顯示模型與換算一致
+- **WHEN** 在顯示模型上直接轉寬層或中間層，並與換算後的面轉加整顆轉動比較
+- **THEN** 54 格貼紙相同（pytest）
+
+#### Scenario: 展開後仍是一步
+- **WHEN** 展開 `(r U M2)-` 與 `(Rw U M)2'`
+- **THEN** 分別得到 `M2 U' r'` 與 `r' U' M' r' U' M'`（pytest）
+
+#### Scenario: 求解含寬層轉的打亂
+- **WHEN** 求解 `r U R' U' r' F R F'`，並在顯示模型上依序執行打亂與解法
+- **THEN** 方塊復原（pytest）
 
 ### Requirement: 記號互轉
 notation 層 SHALL 提供把一段打亂從一種記號轉成另一種記號的函式：先展開成標準記號，再以目標對照表做最長匹配。括號群組與次方 MUST 保留，只轉換群組內的代號（最長匹配不跨越括號）。若結果無法完整還原原本的標準序列（例如自訂代號與標準記號同名），MUST 回報錯誤而不是改變方塊狀態。

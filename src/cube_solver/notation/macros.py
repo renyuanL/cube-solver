@@ -111,8 +111,13 @@ def _check_name(name: str) -> None:
 
 
 def is_move(token: str) -> bool:
-    """是否為標準記號的轉法（面轉、整顆轉動，以及本版不支援的寬層轉與 M/E/S）。"""
-    return standard.is_rotation(token) or standard.is_unsupported(token) or standard.is_face(token)
+    """是否為標準記號的轉法（面轉、整顆轉動、寬層轉與中間層，以及不支援的 `3Rw` 等）。"""
+    return (
+        standard.is_face(token)
+        or standard.is_rotation(token)
+        or standard.is_layer(token)
+        or standard.is_unsupported(token)
+    )
 
 
 def split(text: str) -> list[Line]:

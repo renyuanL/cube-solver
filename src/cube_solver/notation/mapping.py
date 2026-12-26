@@ -11,7 +11,7 @@ aliases:
 
 - `expand`：輸入 → 標準記號。代號優先於標準記號（所以可以重新定義任何 token）。
 - `collapse`：標準記號 → 自訂代號，用最長匹配；收不掉的保留標準記號。
-  對應到本版不支援的轉法（寬層轉、M/E/S）的代號不用於輸出。
+  對應到本版不支援的轉法（用數字指定層數，如 `3Rw`）的代號不用於輸出。
 - `translate`：一段打亂從一種記號換成另一種（介面切換「轉動記號」時用）。
 - `expand_program`：打亂文字的唯一解析入口，支援變數與註解（見 macros.py）、
   括號群組與次方（見 grouping.py）；`expand_text` 只取要執行的標準 token。
@@ -83,7 +83,7 @@ def load(name: str) -> Notation:
 
 
 def expand(tokens: list[str], notation: Notation | None) -> list[str]:
-    """輸入 token（可含自訂代號）→ 標準 token（面轉與 x/y/z）。
+    """輸入 token（可含自訂代號）→ 標準 token（面轉、寬層轉、中間層與 x/y/z）。
 
     Raises:
         UnsupportedMoveError: 代號或 token 是本版不支援的轉法。

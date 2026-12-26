@@ -28,7 +28,7 @@ MINE = mapping.Notation(
         "A": ("R",),
         "Sx": ("R", "U", "R'", "U'"),
         "Sx2": ("R", "U", "R'", "U'", "R", "U", "R'", "U'"),
-        "W": ("r",),  # 不支援的轉法
+        "W": ("3Rw",),  # 不支援的轉法
         "Y": ("y",),
     },
 )
@@ -48,13 +48,13 @@ def test_collapse_longest_match() -> None:
 
 
 def test_unsupported_alias_not_used_for_output_and_rejected_on_input() -> None:
-    assert mapping.collapse(["r"], MINE) == ["r"]  # 不用 W 輸出
+    assert mapping.collapse(["3Rw"], MINE) == ["3Rw"]  # 不用 W 輸出
     with pytest.raises(UnsupportedMoveError) as e:
         mapping.expand(["W"], MINE)
     assert e.value.token == "W"
     with pytest.raises(UnsupportedMoveError) as e2:
-        mapping.expand(["M"], None)
-    assert e2.value.token == "M"
+        mapping.expand(["2R"], None)
+    assert e2.value.token == "2R"
     with pytest.raises(UnknownTokenError) as e3:
         mapping.expand(["Q"], MINE)
     assert e3.value.token == "Q"
@@ -216,7 +216,19 @@ def _expand(text: str, notes: mapping.Notation | None = None) -> str:
 
 @pytest.mark.parametrize(
     ("token", "inverse"),
-    [("R", "R'"), ("R'", "R"), ("R2", "R2"), ("R2'", "R2"), ("x", "x'"), ("y2", "y2"), ("z'", "z")],
+    [
+        ("R", "R'"),
+        ("R'", "R"),
+        ("R2", "R2"),
+        ("R2'", "R2"),
+        ("x", "x'"),
+        ("y2", "y2"),
+        ("z'", "z"),
+        ("r", "r'"),
+        ("Rw'", "r"),
+        ("M2", "M2"),
+        ("S'", "S"),
+    ],
 )
 def test_invert_token(token: str, inverse: str) -> None:
     assert standard.invert_token(token) == inverse
@@ -224,7 +236,7 @@ def test_invert_token(token: str, inverse: str) -> None:
 
 def test_invert_token_unsupported() -> None:
     with pytest.raises(UnsupportedMoveError):
-        standard.invert_token("M")
+        standard.invert_token("3Rw")
 
 
 @pytest.mark.parametrize(
@@ -386,3 +398,61 @@ def test_direction_inversion_in_yaml(tmp_path: Path, monkeypatch: pytest.MonkeyP
     )
     monkeypatch.setattr(mapping, "PRESET_DIR", tmp_path)
     assert _expand("A B", mapping.load("directions")) == "R' U' U' R'"
+
+
+# ── wide-and-slice-moves：寬層轉與中間層 ──────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("token", "steps"),
+    [
+        ("M", "L' R x'"),
+        ("M'", "L R' x"),
+        ("E2", "U2 D2 y2"),
+        ("S", "F' B z"),
+        ("r", "L x"),
+        ("Rw'", "L' x'"),
+        ("u2", "D2 y2"),
+        ("b", "F z'"),
+    ],
+)
+def test_expand_layer(token: str, steps: str) -> None:
+    assert frame.expand_layer(token) == steps.split()
+
+
+@pytest.mark.parametrize(
+    ("layer", "same"),
+    [
+        ("r", "R M'"),
+        ("l", "L M"),
+        ("u", "U E'"),
+        ("d", "D E"),
+        ("f", "F S"),
+        ("b", "B S'"),
+        ("M", "L' R x'"),
+        ("E", "U D' y'"),
+        ("S", "F' B z"),
+    ],
+)
+def test_layer_identities(layer: str, same: str) -> None:
+    """寬層轉等於外層加中間層；拿法改變之後仍然成立。"""
+    for before in ("", "y ", "R x' F "):
+        moves, end = frame.strip_rotations((before + layer).split())
+        expected, expected_end = frame.strip_rotations((before + same).split())
+        assert end == expected_end
+        assert CubieCube().apply_moves(moves) == CubieCube().apply_moves(expected)
+
+
+def test_layer_tokens_expand_as_single_steps() -> None:
+    """展開後仍是一步，群組、逐步反向與取逆都適用；`Rw` 統一成 `r`。"""
+    assert _expand("(r U M2)-") == "M2 U' r'"
+    assert _expand("(Rw U M)2'") == "r' U' M' r' U' M'"
+    assert mapping.translate("M U M'", None, mapping.load("mine")) == "Mx U M'"
+
+
+def test_layer_tokens_not_allowed_where_only_face_moves_are() -> None:
+    with pytest.raises(UnsupportedMoveError) as e:
+        standard.parse("R M")
+    assert e.value.token == "M"
+    with pytest.raises(MoveSetError):
+        parse_moveset("<r,U>")
