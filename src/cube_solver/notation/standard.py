@@ -1,10 +1,12 @@
 """標準記號：字串 ↔ 轉法。
 
-notation 層只做序列轉換，不碰 CubieCube。這裡的 token 有三類：
+notation 層只做序列轉換，不碰 CubieCube。這裡的 token 有四類：
 
 - 面轉：`U R F D L B` 加上 `''`、`2`、`'`（`2'` 視同 `2`）→ 核心的 Move
 - 整顆轉動：`x y z` 加後綴 → 只在 notation 層處理（見 frame.py）
-- 本版不支援：寬層轉（`r`、`Rw`…）與中間層（`M E S`）→ UnsupportedMoveError
+- 寬層轉（`r`，也可寫 `Rw`）與中間層（`M E S`）→ 展開後仍是一步，
+  要交給核心時才換算成面轉加整顆轉動（見 frame.py）
+- 不支援：用數字指定層數的寫法（`2R`、`3Rw`…）→ UnsupportedMoveError
 """
 
 import re
@@ -16,7 +18,10 @@ ROTATION_AXES = "xyz"
 
 _FACE_RE = re.compile(r"^([URFDLB])(2'?|'|)$")
 _ROTATION_RE = re.compile(r"^([xyz])(2'?|'|)$")
-_UNSUPPORTED_RE = re.compile(r"^(?:[MES]|[urfdlb]|[URFDLB]w|\d+[URFDLB]w?)(2'?|'|)$")
+_LAYER_RE = re.compile(r"^([MES]|[urfdlb]|[URFDLB]w)(2'?|'|)$")
+_UNSUPPORTED_RE = re.compile(r"^\d+[URFDLB]w?(2'?|'|)$")
+_SUFFIXES = ("", "2", "'")
+"""轉 1、2、3 次的後綴。"""
 
 
 def _power(suffix: str) -> int:
@@ -38,8 +43,13 @@ def is_face(token: str) -> bool:
     return _FACE_RE.match(token) is not None
 
 
+def is_layer(token: str) -> bool:
+    """是否為寬層轉或中間層（`r`、`Rw`、`M`…）。"""
+    return _LAYER_RE.match(token) is not None
+
+
 def is_unsupported(token: str) -> bool:
-    """是否為本版不支援的轉法（寬層轉、M/E/S）。"""
+    """是否為本版不支援的轉法（用數字指定層數，例如 `3Rw`）。"""
     return _UNSUPPORTED_RE.match(token) is not None
 
 
@@ -51,26 +61,40 @@ def parse_rotation(token: str) -> tuple[str, int]:
     return m.group(1), _power(m.group(2))
 
 
+def parse_layer(token: str) -> tuple[str, int]:
+    """`Rw'` → (`r`, 3)、`M2` → (`M`, 2)；`Rw` 與 `r` 是同一種轉法，統一成小寫。"""
+    m = _LAYER_RE.match(token)
+    if m is None:
+        raise UnknownTokenError(f"不是寬層轉或中間層：{token}", token)
+    base = m.group(1)
+    return (base[0].lower() if base.endswith("w") else base), _power(m.group(2))
+
+
 def parse_token(token: str) -> Move:
     """單一面轉 token → Move；不支援或不認得時丟出具名例外。"""
     m = _FACE_RE.match(token)
     if m:
         return Move.from_face_power(FACES.index(m.group(1)), _power(m.group(2)))
+    if is_layer(token):
+        raise UnsupportedMoveError(f"這裡只能用面轉，不能用寬層轉或 M/E/S：{token}", token)
     if is_unsupported(token):
-        raise UnsupportedMoveError(f"本版不支援這個轉法（寬層轉或 M/E/S）：{token}", token)
+        raise UnsupportedMoveError(f"不支援用數字指定層數的轉法：{token}", token)
     raise UnknownTokenError(f"未定義的代號：{token}", token)
 
 
 def normalize_token(token: str) -> str:
-    """把面轉或整顆轉動整理成標準寫法（例如 `R2'` → `R2`）；其他 token 原樣丟出例外。"""
+    """整理成標準寫法（例如 `R2'` → `R2`、`Rw` → `r`）；不支援或不認得時丟出例外。"""
     if is_rotation(token):
         axis, power = parse_rotation(token)
-        return axis + ("", "2", "'")[power - 1]
+        return axis + _SUFFIXES[power - 1]
+    if is_layer(token):
+        base, power = parse_layer(token)
+        return base + _SUFFIXES[power - 1]
     return str(parse_token(token))
 
 
 def invert_token(token: str) -> str:
-    """單一面轉或整顆轉動的反向：轉 p 次的反向是轉 4 − p 次（`R`↔`R'`，`R2` 不變）。
+    """單一轉動的反向：轉 p 次的反向是轉 4 − p 次（`R`↔`R'`，`R2` 不變）。
 
     Raises:
         UnsupportedMoveError: 本版不支援的轉法。
@@ -78,7 +102,10 @@ def invert_token(token: str) -> str:
     """
     if is_rotation(token):
         axis, power = parse_rotation(token)
-        return axis + ("", "2", "'")[(4 - power) - 1]
+        return axis + _SUFFIXES[(4 - power) - 1]
+    if is_layer(token):
+        base, power = parse_layer(token)
+        return base + _SUFFIXES[(4 - power) - 1]
     move = parse_token(token)
     return str(Move.from_face_power(move.face, 4 - move.power))
 

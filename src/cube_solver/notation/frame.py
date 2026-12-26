@@ -1,9 +1,12 @@
-"""視角（frame）：整顆轉動 x/y/z 的換算。
+"""視角（frame）：整顆轉動 x/y/z、寬層轉與中間層的換算。
 
 核心永遠以「中心塊」為準：U 面就是白色中心那一面，不管方塊被怎麼拿。
 使用者做了 `y` 之後，他口中的 `F` 其實是轉原本的 R 面。frame 就是記錄這個對應：
 
     frame[原本的面] = 使用者現在對它的稱呼
+
+寬層轉與中間層會移動中心塊，但「轉中間層」和「兩側反著轉、再把整顆轉回來」結果相同，
+所以都能寫成面轉加整顆轉動，核心仍然只需要 18 種面轉（見 `LAYER_STEPS`）。
 
 整個 notation 層只做序列轉換，不碰 CubieCube。
 """
@@ -32,6 +35,39 @@ _ROTATION_STEP: dict[str, dict[int, int]] = {
 ROTATION_TOKENS: tuple[str, ...] = tuple(a + s for a in "xyz" for s in ("", "2", "'"))
 
 
+# 中間層：外側兩層留在原地 = 外側兩層先反著轉，再把整顆一起轉回來。
+#   M 跟 L 同方向，x 跟 R 同方向，所以整顆要轉 x'；E 跟 D、S 跟 F 同理。
+# 寬層轉：外層加上中間層，例如 r = R M' = R (R' L x) = L x，
+#   也就是「右邊兩層一起轉」等於「左邊那層反著留下來」。
+LAYER_STEPS: dict[str, tuple[str, ...]] = {
+    "M": ("L'", "R", "x'"),
+    "E": ("U", "D'", "y'"),
+    "S": ("F'", "B", "z"),
+    "r": ("L", "x"),
+    "l": ("R", "x'"),
+    "u": ("D", "y"),
+    "d": ("U", "y'"),
+    "f": ("B", "z"),
+    "b": ("F", "z'"),
+}
+"""寬層轉與中間層轉一次時，等於哪些面轉與整顆轉動。"""
+
+
+def expand_layer(token: str) -> list[str]:
+    """寬層轉或中間層 → 面轉與整顆轉動，例如 `r'` → `L' x'`。
+
+    同一組裡的轉動都繞同一個軸，先後順序不影響結果，
+    所以轉 n 次就是每一項各轉 n 次，不必把整組重複 n 遍。
+    """
+    base, power = standard.parse_layer(token)
+    steps = LAYER_STEPS[base]
+    if power == 3:
+        return [standard.invert_token(step) for step in steps]
+    if power == 2:
+        return [step[0] + "2" for step in steps]
+    return list(steps)
+
+
 def rotate(frame: Frame, token: str) -> Frame:
     """對 frame 套用一個整顆轉動 token（例如 `y'`）。"""
     axis, power = standard.parse_rotation(token)
@@ -43,7 +79,7 @@ def rotate(frame: Frame, token: str) -> Frame:
 
 
 def strip_rotations(tokens: Iterable[str]) -> tuple[list[Move], Frame]:
-    """把含 x/y/z 的標準 token 換算成只有面轉的序列。
+    """把含 x/y/z、寬層轉與中間層的標準 token 換算成只有面轉的序列。
 
     Returns:
         (以中心塊為準的面轉, 打亂結束時的 frame)；之後的解法要用這個 frame 換回使用者的稱呼。
@@ -51,13 +87,14 @@ def strip_rotations(tokens: Iterable[str]) -> tuple[list[Move], Frame]:
     frame = IDENTITY
     moves: list[Move] = []
     for token in tokens:
-        if standard.is_rotation(token):
-            frame = rotate(frame, token)
-            continue
-        move = standard.parse_token(token)
-        # 使用者說的面 → 實際是哪個中心
-        actual = frame.index(move.face)
-        moves.append(Move.from_face_power(actual, move.power))
+        for step in expand_layer(token) if standard.is_layer(token) else (token,):
+            if standard.is_rotation(step):
+                frame = rotate(frame, step)
+                continue
+            move = standard.parse_token(step)
+            # 使用者說的面 → 實際是哪個中心
+            actual = frame.index(move.face)
+            moves.append(Move.from_face_power(actual, move.power))
     return moves, frame
 
 

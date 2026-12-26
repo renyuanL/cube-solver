@@ -1,8 +1,8 @@
 """3D 顯示用的方塊模型：26 顆小方塊的位置與 54 張貼紙。
 
 為什麼不直接用核心的 `CubieCube`？
-- 核心只認 18 種面轉，沒有「整顆轉動（x/y/z）」與「視角」；播放時卻要顯示它們
-  （例如解法開頭的 `z2`，或打亂中的 `x`）。
+- 核心只認 18 種面轉，沒有「整顆轉動（x/y/z）」、寬層轉、中間層與「視角」；播放時卻要顯示它們
+  （例如解法開頭的 `z2`，或打亂中的 `x`、`r`、`M`）。
 - 動畫需要知道「哪幾顆小方塊、繞哪個軸、轉幾度」，貼紙模型可以直接回答。
 
 座標慣例（右手座標系）：x 指向 R 面、y 指向 U 面、z 指向 F 面，每顆小方塊的座標是 -1/0/1。
@@ -104,11 +104,15 @@ _FACE_TURNS: dict[str, tuple[int, int, int]] = {
 # 整顆轉動：x 跟 R 同方向、y 跟 U、z 跟 F
 _ROTATION_TURNS: dict[str, tuple[int, int]] = {"x": (0, -1), "y": (1, -1), "z": (2, -1)}
 _ALL_LAYERS = frozenset({-1, 0, 1})
+# 中間層：M 跟 L 同方向、E 跟 D、S 跟 F
+_SLICE_FOLLOWS: dict[str, str] = {"M": "L", "E": "D", "S": "F"}
 
 TOKENS: tuple[str, ...] = tuple(
-    base + suffix for base in [*_FACE_TURNS, *_ROTATION_TURNS] for suffix in ("", "2", "'")
+    base + suffix
+    for base in [*_FACE_TURNS, *_ROTATION_TURNS, *(f.lower() for f in _FACE_TURNS), *_SLICE_FOLLOWS]
+    for suffix in ("", "2", "'")
 )
-"""模型支援的 27 種轉動：18 種面轉與 9 種整顆轉動。"""
+"""模型支援的 54 種轉動：18 種面轉、9 種整顆轉動、18 種寬層轉與 9 種中間層。"""
 
 
 def turn_for(token: str) -> Turn:
@@ -123,6 +127,12 @@ def turn_for(token: str) -> Turn:
     elif base in _ROTATION_TURNS:
         axis, direction = _ROTATION_TURNS[base]
         layers = _ALL_LAYERS
+    elif base in _SLICE_FOLLOWS:
+        axis, _, direction = _FACE_TURNS[_SLICE_FOLLOWS[base]]
+        layers = frozenset({0})
+    elif base.upper() in _FACE_TURNS:  # 寬層轉：該面那一層加上中間層
+        axis, layer, direction = _FACE_TURNS[base.upper()]
+        layers = frozenset({layer, 0})
     else:
         raise ValueError(f"不支援的轉動：{token}")
     # 180° 不分方向，固定記為 +2，動畫一律往同一邊轉
@@ -140,7 +150,7 @@ def inverse_token(token: str) -> str:
 
 
 class CubeModel:
-    """54 張貼紙的狀態；可套用面轉與整顆轉動。"""
+    """54 張貼紙的狀態；可套用面轉、整顆轉動、寬層轉與中間層。"""
 
     def __init__(self, facelets: str = SOLVED) -> None:
         """由 facelet 字串建立（預設為復原狀態）；顏色可用任意 6 個字元。"""
@@ -164,7 +174,7 @@ class CubeModel:
         return other
 
     def apply(self, token: str) -> None:
-        """套用一個轉動（標準記號，含 x/y/z）。"""
+        """套用一個轉動（標準記號，含 x/y/z、寬層轉與中間層）。"""
         turn = turn_for(token)
         moved: dict[Sticker, str] = {}
         for (pos, normal), color in self._stickers.items():

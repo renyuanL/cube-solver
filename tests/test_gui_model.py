@@ -7,6 +7,8 @@ import pytest
 from cube_solver.core.cubie import CubieCube
 from cube_solver.core.facelet import SOLVED_FACELETS, from_cubie
 from cube_solver.gui.cube_model import TOKENS, CubeModel, inverse_token, turn_for
+from cube_solver.notation import standard
+from cube_solver.notation.frame import expand_layer
 from tests.conftest import random_cube, random_moves
 
 
@@ -51,6 +53,17 @@ def test_rotations_equivalent_to_face_moves(left: str, right: str) -> None:
     a.apply_all(left.split())
     b.apply_all(right.split())
     assert a.facelets() == b.facelets()
+
+
+@pytest.mark.parametrize("token", [t for t in TOKENS if standard.is_layer(t)])
+def test_layer_moves_match_expansion(token: str, rng: random.Random) -> None:
+    """寬層轉與中間層直接轉那幾層，和換算成面轉加整顆轉動的結果相同。"""
+    scramble = [str(m) for m in random_moves(rng, 10)]
+    a, b = CubeModel(), CubeModel()
+    a.apply_all([*scramble, token])
+    b.apply_all([*scramble, *expand_layer(token)])
+    assert a.facelets() == b.facelets()
+    assert 0 in turn_for(token).layers and len(turn_for(token).layers) < 3
 
 
 def test_rotation_keeps_solved() -> None:

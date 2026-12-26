@@ -11,7 +11,7 @@
 
 `solve(state, method, notation="standard", allowed_moves=None, allow_rotations=False, strategy="ida", timeout_s=60, use_hold=True) -> Solution`
 
-- `state` 可以是 `CubieCube`、54 字元 facelet 字串或打亂序列；打亂可用自訂代號與 x/y/z
+- `state` 可以是 `CubieCube`、54 字元 facelet 字串或打亂序列；打亂可用自訂代號、x/y/z、寬層轉與中間層
 - `method` 是 preset 名稱（對應 `methods/presets/*.yaml`）
 - `strategy` 為 `ida`（預設）或 `kociemba`，後者只用於遮罩為完整指定的階段
 - 預設時限為 60 秒（`api.DEFAULT_TIMEOUT_S`）
@@ -68,7 +68,7 @@
 - **THEN** 步數 ≤ 24，且不含同面連續轉動
 
 ### Requirement: 序列的階
-`api.py` SHALL 提供 `sequence_order`：計算一段轉動從頭到尾重複執行幾次，方塊會第一次回到開始前的樣子（包含整顆的拿法）。輸入可用自訂代號、括號群組與 x/y/z，或已展開的標準記號 token；沒有轉動或互相抵銷時為 1。結果 MUST 與實際重複執行的次數相同。
+`api.py` SHALL 提供 `sequence_order`：計算一段轉動從頭到尾重複執行幾次，方塊會第一次回到開始前的樣子（包含整顆的拿法）。輸入可用自訂代號、括號群組、x/y/z、寬層轉與中間層，或已展開的標準記號 token；沒有轉動或互相抵銷時為 1。結果 MUST 與實際重複執行的次數相同。
 
 #### Scenario: 已知的階
 - **WHEN** 分別計算 `R U R' U'`、`R U`、`R U2 D' B D'`、`R R'`

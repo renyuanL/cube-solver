@@ -99,11 +99,11 @@ def test_default_timeout_is_generous() -> None:
 
 
 def test_notation_aliases() -> None:
-    """可用代號對照：standard 為空、排除不支援的 Mx（原 test_meta_notation_aliases）。"""
+    """可用代號對照：standard 為空、含中間層的 Mx（原 test_meta_notation_aliases）。"""
     aliases = api.notation_aliases()
     assert aliases["standard"] == {}
     assert aliases["mine"]["Sx"] == ("R", "U", "R'", "U'")
-    assert "Mx" not in aliases["mine"]
+    assert aliases["mine"]["Mx"] == ("M",)
 
 
 def test_notation_aliases_reload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -185,6 +185,18 @@ def test_sequence_order_matches_repeating_with_rotations() -> None:
             model.apply_all(tokens)
             count += 1
         assert api.sequence_order(" ".join(tokens)) == count, tokens
+
+
+@pytest.mark.parametrize(
+    "scramble", ["M", "r U R' U' r' F R F'", "M2 U M2 U2 M2 U M2", "S E' f2 d"]
+)
+def test_solve_scramble_with_layer_moves(scramble: str) -> None:
+    """寬層轉與中間層的打亂可以求解；解法接在打亂後面，顯示模型回到復原。"""
+    sol = api.solve(scramble, "optimal", strategy="kociemba")
+    assert sol.scramble_standard == scramble
+    model = CubeModel()
+    model.apply_all(scramble.split() + [t for s in sol.stages for t in s.moves_standard.split()])
+    assert model.is_solved()
 
 
 def test_sequence_order_custom_notation() -> None:

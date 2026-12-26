@@ -5,7 +5,7 @@
 #   - 一對多：Sx: "R U R' U'"
 #   - 可以包含整顆轉動 x/y/z
 #   - 可以用括號群組與次方：Sx2: "(R U R' U')2"、(R U)-1 = U' R'（規則見 docs/move-grouping.md）
-#   - 對應到寬層轉（r、Rw…）或 M/E/S 的代號：輸出時不使用；出現在打亂中會回報錯誤
+#   - 可以包含寬層轉（r 或 Rw…）與中間層 M/E/S；用數字指定層數的寫法（3Rw）不支援
 name: mine
 aliases:
   Sx: "R U R' U'"        # sexy move
@@ -13,4 +13,4 @@ aliases:
   Sl: "R' F R F'"        # sledgehammer
   Su: "R U R' U R U2 R'" # Sune
   As: "R U2 R' U' R U' R'"  # Anti-Sune
-  Mx: "M"                # 範例：本版不支援 M，此代號不會出現在輸出中
+  Mx: "M"                # 中間層；解法只用面轉，所以只有打亂會顯示成 Mx
